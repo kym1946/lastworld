@@ -1,5 +1,8 @@
 import express from 'express';
 import http from 'http';
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
 import { Server } from 'socket.io';
 import { createClient } from '@supabase/supabase-js';
 
@@ -17,7 +20,17 @@ const SCENARIOS = {
 const W = 1200, H = 700, RANGE = 260, SPEED = 220;
 const rooms = new Map();
 const app = express(), server = http.createServer(app), io = new Server(server, { maxHttpBufferSize: 1e5 });
-app.use(express.static('public'));
+// La page est cherchée dans public/ puis à la racine, même renommée par le navigateur (« index (1).html »).
+const root = path.dirname(fileURLToPath(import.meta.url));
+app.get('/', (_, res) => {
+  for (const dir of [path.join(root, 'public'), root]) {
+    const files = fs.existsSync(dir) ? fs.readdirSync(dir).filter(f => /^index.*\.html$/i.test(f)) : [];
+    const newest = files.find(f => fs.readFileSync(path.join(dir, f), 'utf8').includes('v0.1.3')) || files[0];
+    if (newest) return res.sendFile(path.join(dir, newest));
+  }
+  res.status(404).send('index.html est absent du dépôt GitHub.');
+});
+app.use(express.static(path.join(root, 'public')));
 app.get('/health', (_, res) => res.json({ ok: true, rooms: rooms.size }));
 app.get('/config', (_, res) => res.json({ url, key }));
 
