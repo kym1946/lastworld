@@ -1,22 +1,33 @@
 <!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>LASTWORLD</title>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Sora:wght@800&display=swap" rel="stylesheet">
 <style>
-:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;background:#08090D;color:#F1F2F5;font:15px/1.5 Inter,sans-serif}
-header,main{max-width:1200px;margin:auto;padding:20px}header{display:flex;justify-content:space-between;align-items:center}
-h1,h2{font-family:Sora,sans-serif;margin:0 0 12px}h1{font-size:clamp(34px,7vw,76px);line-height:1.05}
-input,select,button{font:inherit;color:inherit;background:#151821;border:1px solid #242936;border-radius:4px;padding:10px 12px}
-button{cursor:pointer;background:#526BFF;border:0;font-weight:600}button.alt{background:#242936}:focus-visible{outline:2px solid #F1F2F5}
-.row{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0;align-items:center}#auth{max-width:420px}#auth input{width:100%;margin-bottom:8px}
-#list div{display:flex;justify-content:space-between;align-items:center;border-top:1px solid #242936;padding:14px 0}
-#list b{font:800 22px Sora,sans-serif}canvas{width:100%;background:#151821;border-bottom:4px solid #E63946}
-#log{height:180px;overflow:auto;background:#151821;padding:10px}[hidden]{display:none!important}
-#msg:not(:empty){background:#242936;border-left:4px solid #E63946;padding:12px 16px}
-.card{background:#151821;border:1px solid #242936;border-radius:8px;padding:20px;margin-bottom:16px}
-.card input:not([type=checkbox]),.card select{background:#08090D}#auth,#mail,#reset{max-width:440px;margin:auto}
-.tabs{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:16px}.tabs button{background:#242936}.tabs button[aria-pressed=true]{background:#526BFF}
-#auth label{display:block;margin:8px 0}.big{width:100%;margin:8px 0}.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}
+:root{color-scheme:dark;--bg:#08090D;--panel:#151821;--line:#2b3140;--text:#F1F2F5;--soft:#a9afbf;--red:#E63946;--blue:#526BFF}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;min-height:100vh;color:var(--text);font:16px/1.55 Inter,sans-serif;background:radial-gradient(900px 500px at 15% -10%,#526bff38,transparent),radial-gradient(700px 500px at 100% 10%,#e6394624,transparent),var(--bg) fixed}
+header,main{max-width:1100px;margin:auto;padding:18px}header{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;border-bottom:1px solid var(--line)}
+header>b{font-size:22px;letter-spacing:3px}header small{font-size:11px;color:var(--soft);letter-spacing:0}
+h1,h2{font-family:Sora,sans-serif;line-height:1.15;margin:0 0 14px}h1{font-size:clamp(30px,5vw,52px);text-align:center;margin:18px 0 28px}h2{font-size:21px}p{color:var(--soft)}
+input,select,button{font:inherit;color:var(--text);border-radius:10px;padding:13px 16px}
+input,select{background:var(--bg);border:1px solid var(--line);max-width:100%}
+#auth input:not([type=checkbox]),select.big,input.big{width:100%;margin-top:6px}
+button{cursor:pointer;border:0;font-weight:600;background:linear-gradient(135deg,var(--blue),#7a4dff);transition:transform .15s,filter .15s}
+button:hover{filter:brightness(1.15);transform:translateY(-2px)}button:disabled{opacity:.5;cursor:wait}
+button.alt{background:var(--line)}:focus-visible{outline:2px solid var(--text);outline-offset:2px}.big{display:block;width:100%;margin:12px 0}
+#msg:not(:empty){background:#3a1d26;border:1px solid var(--red);border-radius:10px;padding:14px 18px;color:var(--text);text-align:center}
+.card{background:#151821e6;border:1px solid var(--line);border-radius:18px;padding:26px;margin-bottom:18px;box-shadow:0 20px 50px #0007}
+#auth,#reset{max-width:460px;margin:24px auto}#auth h2{text-align:center}#auth label{display:block;margin:14px 0;font-size:14px;color:var(--soft)}
+.tabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;background:var(--bg);padding:4px;border-radius:14px}
+.tabs button{background:transparent}.tabs button[aria-pressed=true]{background:var(--blue)}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:18px}
+#mail{position:fixed;inset:0;z-index:5;overflow:auto;background:#08090df5;display:grid;place-items:center;padding:20px}
+#mail>div{max-width:520px;text-align:center;border:2px solid var(--blue);box-shadow:0 0 70px #526bff66}
+.icon{font-size:84px;line-height:1}#mail h2{font-size:32px}#sentTo{display:block;font-size:19px;background:var(--bg);border-radius:10px;padding:12px;overflow-wrap:anywhere}
+#list div{display:flex;justify-content:space-between;align-items:center;gap:10px;background:var(--bg);border-radius:12px;padding:14px;margin-top:8px}
+canvas{width:100%;border-radius:18px;border:1px solid var(--line);background:linear-gradient(#ffffff08 1px,transparent 1px) 0 0/40px 40px,linear-gradient(90deg,#ffffff08 1px,transparent 1px) 0 0/40px 40px,var(--panel)}
+.row{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0;align-items:center}
+#log{height:190px;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px}
 </style></head><body>
-<header><b style="font-family:Sora">LASTWORLD <small>v0.1.4</small></b><span class="row"><span id="me"></span><button id="out" class="alt" hidden>Se déconnecter</button></span></header>
+<header><b style="font-family:Sora">LASTWORLD <small>v0.1.5</small></b><span class="row"><span id="me"></span><button id="out" class="alt" hidden>Se déconnecter</button></span></header>
 <main>
 <p id="msg" role="status"></p>
 <section id="auth" class="card">
@@ -32,13 +43,14 @@ button{cursor:pointer;background:#526BFF;border:0;font-weight:600}button.alt{bac
   </div>
   <div id="signin"><button id="login" class="big">Se connecter</button><button id="forgot" class="alt big">Mot de passe oublié ?</button></div>
 </section>
-<section id="mail" class="card" hidden>
-  <h2>📩 Un e-mail a été envoyé</h2>
-  <p>Adresse : <b id="sentTo"></b></p>
-  <p>1. Ouvrez votre boîte mail (regardez aussi les spams).<br>2. Cliquez sur le lien de confirmation.<br>3. Revenez ici et connectez-vous.</p>
-  <p>Rien reçu ? Si vous avez déjà un compte, connectez-vous directement.</p>
-  <button id="back" class="big">Retour à la connexion</button>
-</section>
+<section id="mail" hidden role="dialog" aria-labelledby="mailTitle"><div class="card">
+  <div class="icon">📩</div>
+  <h2 id="mailTitle">E-mail envoyé !</h2>
+  <b id="sentTo"></b>
+  <p id="mailHelp"></p>
+  <p>Pensez à regarder dans les <b>spams</b>.</p>
+  <button id="back" class="big">J’ai compris</button>
+</div></section>
 <section id="reset" class="card" hidden><h2>Nouveau mot de passe</h2><input id="newpass" type="password" aria-label="Nouveau mot de passe"> <button id="save">Enregistrer</button></section>
 <section id="hub" hidden>
   <h1>Que voulez-vous faire ?</h1>
@@ -93,11 +105,20 @@ $('signup').onclick = async () => {
   try {
     const { error } = await sb.auth.signUp({ ...c, options: { data: { pseudo }, emailRedirectTo: location.origin } });
     if (error) return say(FR[error.message] || error.message);
-    say(); $('sentTo').textContent = c.email; show('mail');
+    say(); mailScreen(c.email, 'Cliquez sur le lien reçu pour activer votre compte, puis connectez-vous. Rien reçu et vous avez déjà un compte ? Connectez-vous directement.');
   } catch { say('Service injoignable. Réessayez.'); }
   finally { $('signup').disabled = false; }
 };
-$('forgot').onclick = () => run(sb.auth.resetPasswordForEmail($('email').value.trim(), { redirectTo: location.origin }), 'E-mail de réinitialisation demandé.');
+function mailScreen(email, help) { $('sentTo').textContent = email; $('mailHelp').textContent = help; show('mail'); }
+$('forgot').onclick = async () => {
+  const email = $('email').value.trim();
+  if (!email) return say('Écrivez d’abord votre adresse e-mail.');
+  try {
+    const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin });
+    if (error) return say(FR[error.message] || error.message);
+    say(); mailScreen(email, 'Si un compte existe pour cette adresse, cliquez sur le lien reçu pour choisir un nouveau mot de passe.');
+  } catch { say('Service injoignable. Réessayez.'); }
+};
 $('save').onclick = async () => {
   const { error } = await sb.auth.updateUser({ password: $('newpass').value });
   say(error ? error.message : 'Mot de passe modifié.'); if (!error) show('hub');
