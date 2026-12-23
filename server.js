@@ -1,6 +1,7 @@
 import express from 'express';
 import http from 'http';
 import './maps.js';
+import { createStore, reward, view, shop } from './progress.js';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -20,6 +21,23 @@ const SCENARIOS = {
 };
 const RANGE = 260, SPEED = 220;
 const rooms = new Map();
+const store = createStore(url, process.env.SUPABASE_SECRET_KEY?.trim());
+const DURATION = 300000;
+const sync = r => io.to(r.code).emit('match', { mode: r.scenario, playing: r.playing, left: r.playing ? r.end - Date.now() : 0, used: [...r.used],
+  players: [...r.players].map(([id, p]) => ({ id, pseudo: p.pseudo, ready: p.ready, host: id === r.players.keys().next().value })) });
+async function finish(r, won) {
+  r.playing = false;
+  const left = (r.end - Date.now()) / 1000, multi = r.players.size > 1;
+  const list = [...r.players];
+  for (const [, p] of list) p.ready = false;
+  sync(r);
+  await Promise.all(list.map(async ([id, p]) => {
+    try {
+      const { out, saved } = await store.update(p.uid, d => reward(d, { won, left, multi, mode: r.scenario, items: p.items, rooms: p.seen.size }));
+      io.to(id).emit('result', { won, saved, xp: out.xp, coins: out.coins, done: out.done });
+    } catch (e) { console.error('Sauvegarde', e.message); io.to(id).emit('result', { won, saved: false, error: 'La sauvegarde a échoué.' }); }
+  }));
+}
 const app = express(), server = http.createServer(app), io = new Server(server, { maxHttpBufferSize: 1e5 });
 // La page est cherchée dans public/ puis à la racine, même renommée par le navigateur (« index (1).html »).
 const root = path.dirname(fileURLToPath(import.meta.url));
@@ -32,6 +50,7 @@ app.get('/', (_, res) => {
   res.set('Cache-Control', 'no-store').sendFile(files.sort((x, y) => version(y) - version(x))[0]);
 });
 app.use(express.static(path.join(root, 'public')));
+for (const f of ['menu.js']) app.get('/' + f, (_, res) => res.sendFile(path.join(root, f)));
 app.get('/maps.js', (_, res) => res.sendFile(path.join(root, 'maps.js')));
 app.get('/health', (_, res) => res.json({ ok: true, rooms: rooms.size }));
 app.get('/config', (_, res) => res.json({ url, key }));
@@ -59,6 +78,7 @@ function leave(s) {
   r.players.delete(s.id); s.leave(r.code); s.data.room = null;
   io.to(r.code).emit('chat', { from: 'Système', text: `${s.data.pseudo} est parti` });
   if (!r.players.size) rooms.delete(r.code);
+  if (r.players.size) sync(r);
   publish();
 }
 function join(s, r, reply) {
@@ -68,7 +88,8 @@ function join(s, r, reply) {
   leave(s);
   const free = spawns(MAPS[r.scenario]).filter(([x, y]) => [...r.players.values()].every(p => Math.hypot(p.x - x, p.y - y) > 36));
   const [x, y] = free[Math.floor(Math.random() * free.length)];
-  r.players.set(s.id, { uid: s.data.uid, pseudo: s.data.pseudo, x, y, dx: 0, dy: 0 });
+  r.players.set(s.id, { uid: s.data.uid, pseudo: s.data.pseudo, x, y, dx: 0, dy: 0, ready: false, items: 0, seen: new Set(), look: s.data.look });
+  setImmediate(() => sync(r));
   s.data.room = r.code; s.join(r.code);
   reply({ code: r.code, title: SCENARIOS[r.scenario][0], scenario: r.scenario, used: [...r.used] });
   io.to(r.code).emit('chat', { from: 'Système', text: `${s.data.pseudo} est arrivé` });
@@ -85,19 +106,42 @@ io.on('connection', s => {
     leave(s);
     if (rooms.size >= 200) return reply({ error: 'Serveur saturé' });
     let code; do code = Math.random().toString(36).slice(2, 8).toUpperCase(); while (rooms.has(code));
-    const r = { code, scenario: d.scenario, private: !!d.private, players: new Map(), used: new Set() };
+    const r = { code, scenario: d.scenario, private: !!d.private, players: new Map(), used: new Set(), playing: false };
     rooms.set(code, r); join(s, r, reply);
   });
   on('join', (d, reply) => join(s, rooms.get(String(d.code).trim().toUpperCase()), reply));
   on('leave', () => leave(s));
+  const account = async (reply, fn = () => {}) => {
+    try {
+      let error;
+      const { data, saved } = await store.update(s.data.uid, d => { error = fn(d); });
+      s.data.look = { outfit: data.outfit, hat: data.hat };
+      const p = rooms.get(s.data.room)?.players.get(s.id); if (p) p.look = s.data.look;
+      reply(error ? { error } : { ...view(data), saved });
+    } catch (e) { console.error('Compte', e.message); reply({ error: 'Progression indisponible pour le moment.' }); }
+  };
+  on('meta', (_, reply) => account(reply));
+  on('shop', (d, reply) => account(reply, data => shop(data, String(d.id))));
+  on('ready', () => { const r = rooms.get(s.data.room), p = r?.players.get(s.id); if (p && !r.playing) { p.ready = !p.ready; sync(r); } });
+  on('start', (_, reply) => {
+    const r = rooms.get(s.data.room);
+    if (!r || r.playing || r.players.keys().next().value !== s.id) return reply({ error: 'Seul le créateur peut lancer la manche.' });
+    if ([...r.players.values()].some(p => !p.ready)) return reply({ error: 'Tous les joueurs doivent être prêts.' });
+    r.playing = true; r.end = Date.now() + DURATION; r.used.clear();
+    const free = spawns(MAPS[r.scenario]);
+    [...r.players.values()].forEach((p, i) => { [p.x, p.y] = free[i]; p.items = 0; p.seen.clear(); });
+    io.to(r.code).emit('used', []); sync(r); reply({});
+  });
   on('use', () => {
     const r = rooms.get(s.data.room), p = r?.players.get(s.id);
-    if (!p) return;
+    if (!p || !r.playing) return;
     const items = MAPS[r.scenario].items, i = items.findIndex(([, x, y], n) => !r.used.has(n) && Math.hypot(p.x - x, p.y - y) < 80);
     if (i < 0) return;
-    r.used.add(i);
+    r.used.add(i); p.items++;
     io.to(r.code).emit('used', [...r.used]);
-    io.to(r.code).emit('chat', { from: 'Système', text: `${s.data.pseudo} a activé : ${items[i][0]} (${r.used.size}/${items.length})${r.used.size === items.length ? '. Objectif réussi !' : ''}` });
+    io.to(r.code).emit('chat', { from: 'Système', text: `${s.data.pseudo} a activé : ${items[i][0]} (${r.used.size}/${items.length})` });
+    sync(r);
+    if (r.used.size === items.length) finish(r, true);
   });
   on('input', d => {
     const p = rooms.get(s.data.room)?.players.get(s.id);
@@ -119,12 +163,14 @@ io.on('connection', s => {
 setInterval(() => {
   for (const r of rooms.values()) {
     const map = MAPS[r.scenario];
+    if (r.playing && Date.now() >= r.end) finish(r, false);
     for (const p of r.players.values()) {
+      if (r.playing) map.rooms.forEach(([, x, y, w, h], i) => { if (p.x > x && p.x < x + w && p.y > y && p.y < y + h) p.seen.add(i); });
       const n = Math.hypot(p.dx, p.dy) || 1, x = p.x + p.dx / n * SPEED / 20, y = p.y + p.dy / n * SPEED / 20;
       if (!blocked(map, x, p.y)) p.x = x;
       if (!blocked(map, p.x, y)) p.y = y;
     }
-    io.to(r.code).emit('state', [...r.players].map(([id, p]) => ({ id, pseudo: p.pseudo, x: p.x, y: p.y })));
+    io.to(r.code).emit('state', [...r.players].map(([id, p]) => ({ id, pseudo: p.pseudo, x: p.x, y: p.y, look: p.look })));
   }
 }, 50);
 server.listen(PORT, () => console.log('LASTWORLD sur le port ' + PORT));

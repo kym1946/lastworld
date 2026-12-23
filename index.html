@@ -27,7 +27,7 @@ canvas{width:100%;border-radius:18px;border:1px solid var(--line);background:lin
 .row{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0;align-items:center}
 #log{height:190px;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px}
 </style></head><body>
-<header><b style="font-family:Sora">LASTWORLD <small>v0.1.6</small></b><span class="row"><span id="me"></span><button id="out" class="alt" hidden>Se déconnecter</button></span></header>
+<header><b style="font-family:Sora">LASTWORLD <small>v0.1.7</small></b><span class="row"><span id="me"></span><button id="out" class="alt" hidden>Se déconnecter</button></span></header>
 <main>
 <p id="msg" role="status"></p>
 <section id="auth" class="card">
@@ -77,6 +77,7 @@ canvas{width:100%;border-radius:18px;border:1px solid var(--line);background:lin
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script src="/socket.io/socket.io.js"></script>
 <script src="/maps.js"></script>
+<script src="/menu.js"></script>
 <script>
 (async () => {
 const $ = id => document.getElementById(id), say = t => $('msg').textContent = t || '';
@@ -132,7 +133,7 @@ sb.auth.onAuthStateChange((event, session) => setTimeout(() => {
 
 function connect() {
   socket = io({ auth: cb => sb.auth.getSession().then(({ data }) => cb({ token: data.session?.access_token })) });
-  $('out').hidden = false; show('hub');
+  window.onSocket(socket); $('out').hidden = false; show('hub');
   sb.auth.getUser().then(({ data }) => $('me').textContent = data.user?.user_metadata.pseudo || '');
   socket.on('connect_error', e => say(e.message));
   socket.on('disconnect', () => { drop(); show('hub'); say('Connexion perdue. Rejoignez la partie avec son code.'); });
@@ -251,8 +252,11 @@ function draw() {
   });
   for (const p of players) {
     g.fillStyle = '#0007'; g.beginPath(); g.ellipse(p.x + 5, p.y + 12, 19, 10, 0, 0, 7); g.fill();
-    g.fillStyle = p.id === socket.id ? '#E63946' : '#526BFF'; g.beginPath(); g.arc(p.x, p.y, 18, 0, 7); g.fill();
+    const look = p.look || {}, shade = { blue: '#526BFF', green: '#2fa866', violet: '#9b5cff', gold: '#d9a521' };
+    g.fillStyle = shade[look.outfit] || '#526BFF'; g.beginPath(); g.arc(p.x, p.y, 18, 0, 7); g.fill();
+    if (p.id === socket.id) { g.strokeStyle = '#E63946'; g.lineWidth = 4; g.stroke(); }
     g.fillStyle = '#f2c9a0'; g.beginPath(); g.arc(p.x, p.y - 4, 9, 0, 7); g.fill();
+    if (look.hat) { g.fillStyle = { cap: '#E63946', helmet: '#e8ecf5', crown: '#ffd166' }[look.hat]; g.beginPath(); look.hat === 'crown' ? (g.moveTo(p.x - 11, p.y - 8), g.lineTo(p.x - 11, p.y - 22), g.lineTo(p.x - 4, p.y - 14), g.lineTo(p.x, p.y - 24), g.lineTo(p.x + 4, p.y - 14), g.lineTo(p.x + 11, p.y - 22), g.lineTo(p.x + 11, p.y - 8)) : g.arc(p.x, p.y - 8, look.hat === 'cap' ? 10 : 13, Math.PI, 0); g.fill(); }
     g.fillStyle = '#fff'; g.fillText(p.pseudo, p.x, p.y - 28);
   }
   g.restore();

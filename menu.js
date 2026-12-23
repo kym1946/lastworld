@@ -1,0 +1,71 @@
+(() => {
+const $ = id => document.getElementById(id);
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
+const btn = (text, fn, cls) => { const b = el('button', text, cls); b.onclick = fn; return b; };
+document.head.append(el('style', `nav{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-bottom:18px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}.grid>div,#panel>.card{animation:in .35s ease both}@keyframes in{from{opacity:0;transform:translateY(14px)}}
+.grid canvas{aspect-ratio:3/2}.logo{font:800 clamp(44px,11vw,110px) Sora;text-align:center;letter-spacing:6px;background:linear-gradient(90deg,#fff,#526BFF,#E63946);-webkit-background-clip:text;color:transparent}progress{width:100%;accent-color:#526BFF}
+#over{position:fixed;inset:0;z-index:6;background:#08090ded;display:grid;place-items:center;text-align:center;padding:20px;overflow:auto}.calm *{animation:none!important;transition:none!important}`));
+const panel = el('div'), nav = el('nav'), hud = el('div', null, 'card'), over = el('div'); panel.id = 'panel'; over.id = 'over'; over.hidden = true;
+const hub = $('hub'), content = el('div'); content.append(...hub.childNodes); hub.append(nav, panel, content);
+$('game').insertBefore(hud, $('cv')); document.body.append(over);
+const MODES = { 'last-games': [15,'Moyenne'], airship: [6,'Facile'], submarine: [6,'Difficile'], prison: [10,'Moyenne'], island: [12,'Facile'], hotel: [8,'Difficile'], apocalypse: [20,'Moyenne'], station: [6,'Moyenne'] };
+let socket, me, match, page = 'Accueil';
+const card = (...kids) => { const d = el('div', null, 'card'); d.append(...kids); return d; };
+const grid = list => { const g = el('div', null, 'grid'); g.append(...list); return g; };
+const meter = (n, max) => { const p = el('progress'); p.max = max; p.value = n; return p; };
+const meta = (ev = 'meta', arg = {}) => socket.emit(ev, arg, r => { if (r.error) return alert(r.error); me = r; render(); });
+function thumb(key) {
+  const c = el('canvas'), g = c.getContext('2d'), m = MAPS[key]; c.width = 240; c.height = 160; g.scale(.1, .1);
+  const fill = (color, list) => { g.fillStyle = color; list.forEach(r => g.fillRect(...r)); };
+  fill(m.ground, [[0, 0, 2400, 1600]]); fill('#0004', m.paths); fill(m.floor, m.rooms.map(r => r.slice(1, 5))); fill('#0008', m.props.map(p => p.slice(1))); fill(m.wall, m.walls);
+  return c;
+}
+const items = (kind, mine) => grid(Object.entries(me.shop).filter(([id, s]) => (!kind || s[1] === kind) && (!mine || me.owned.includes(id))).map(([id, [name, k, price, lvl, color]]) => {
+  const dot = el('h2', k === 'hat' ? '🎩' : '👕'); dot.style.textShadow = `0 0 30px ${color}`;
+  const worn = me.outfit === id || me.hat === id;
+  return card(dot, el('h2', name), el('p', me.owned.includes(id) ? (worn ? 'Équipé' : 'Possédé') : `${price} pièces · niveau ${lvl}`),
+    btn(me.owned.includes(id) ? (worn && k === 'hat' ? 'Retirer' : 'Équiper') : 'Acheter', () => meta('shop', { id })));
+}));
+const PAGES = {
+  Accueil: () => [el('div', 'LASTWORLD', 'logo'), btn('▶ JOUER', () => go('Jouer'), 'big'), ...(me ? [card(el('h2', `Niveau ${me.level}`), meter(me.xp - (me.level - 1) ** 2 * 100, (me.level ** 2 - (me.level - 1) ** 2) * 100), el('p', `${me.xp} XP · ${me.coins} pièces`))] : [])],
+  Jouer: () => [el('h1', 'Choisissez un mode'), grid(Object.entries(MODES).map(([k, [n, diff]]) => card(thumb(k), el('h2', MAPS[k].name), el('p', `${MAPS[k].rooms.map(r => r[0]).join(', ')}.`), el('p', `1 à ${n} joueurs · ${diff}`),
+    el('p', `Règle : activez les ${MAPS[k].items.length} objectifs en moins de 5 minutes.`), btn('Lancer une partie', () => { $('scen').value = k; $('create').click(); }))))],
+  Missions: () => [grid((me?.missions || []).map(m => card(el('p', `${m.type} · ${m.status}`), el('h2', m.title), meter(m.n, m.goal), el('p', `${m.n}/${m.goal} · +${m.xp} XP, +${m.coins} pièces`))))],
+  Boutique: () => me ? [el('h2', `${me.coins} pièces`), items()] : [],
+  Inventaire: () => me ? [items(null, true)] : [],
+  Profil: () => me ? [card(el('h2', `${$('me').textContent} · niveau ${me.level}`), el('p', `Parties : ${me.stats.games || 0} · Victoires : ${me.stats.wins || 0} · Objectifs : ${me.stats.items || 0}`), el('h2', 'Succès'), el('p', me.missions.filter(m => m.type === 'Principale' && m.status === 'Terminée').map(m => '🏆 ' + m.title).join(' · ') || 'Aucun pour l’instant'),
+    el('h2', 'Historique'), ...me.history.map(h => el('p', `${new Date(h.date).toLocaleDateString('fr')} · ${MAPS[h.mode].name} · ${h.won ? 'Victoire' : 'Défaite'} · +${h.xp} XP`)))] : [],
+  'Paramètres': () => { const c = el('input'); c.type = 'checkbox'; c.checked = document.body.classList.contains('calm'); c.onchange = () => document.body.classList.toggle('calm', c.checked); const l = el('label'); l.append(c, ' Réduire les animations'); return [card(l)]; }
+};
+function render() {
+  panel.replaceChildren(...PAGES[page]());
+  if (me && !me.saved) panel.prepend(el('p', '⚠ Sauvegarde non configurée : la progression sera perdue au redémarrage du serveur.'));
+}
+function go(p) { page = p; content.hidden = p !== 'Jouer'; meta(); render(); }
+nav.append(...Object.keys(PAGES).map(p => btn(p, () => go(p))), btn('Quitter', () => $('out').click(), 'alt'));
+const close = () => over.hidden = true;
+function show(...kids) { over.replaceChildren(card(...kids)); over.hidden = false; }
+addEventListener('keydown', e => {
+  if (e.code !== 'Escape' || $('game').hidden) return;
+  if (!over.hidden) return close();
+  show(el('h2', 'Menu pause'), el('p', 'La partie continue pour les autres joueurs.'), btn('Reprendre', close, 'big'), btn('Quitter la partie', () => { close(); $('quit').click(); }, 'alt big'));
+});
+function drawHud() {
+  if (!match) return;
+  const t = Math.max(0, Math.ceil((match.end - Date.now()) / 1000)), list = MAPS[match.mode].items;
+  const kids = match.playing
+    ? [el('h2', `⏱ ${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')} · ${match.used.length}/${list.length} objectifs`), el('p', list.map(([n], i) => (match.used.includes(i) ? '✅ ' : '⬜ ') + n).join('  '))]
+    : [el('h2', 'Salon d’attente'), el('p', match.players.map(p => `${p.pseudo}${p.host ? ' 👑' : ''} : ${p.ready ? 'Prêt' : 'Pas prêt'}`).join(' · ')), btn('Prêt / Pas prêt', () => socket.emit('ready')),
+       ...(match.players.find(p => p.id === socket.id)?.host ? [btn('Lancer la manche', () => socket.emit('start', {}, r => r.error && alert(r.error)))] : [])];
+  // On ne reconstruit que si le contenu change, pour que les boutons restent cliquables.
+  const key = kids.map(k => k.textContent).join('|');
+  if (hud.dataset.key !== key) { hud.dataset.key = key; hud.replaceChildren(...kids); }
+}
+setInterval(drawHud, 250);
+window.onSocket = s => {
+  socket = s;
+  s.on('connect', () => go('Accueil'));
+  s.on('match', m => { match = { ...m, end: Date.now() + m.left }; if (m.playing) close(); drawHud(); });
+  s.on('result', r => { show(el('div', r.won ? 'VICTOIRE' : 'DÉFAITE', 'logo'), el('p', r.error || `+${r.xp} XP · +${r.coins} pièces`), el('p', (r.done || []).map(d => '✔ ' + d).join(' · ')), el('p', r.saved ? 'Progression enregistrée.' : 'Progression non enregistrée.'), btn('Continuer', close, 'big')); meta(); });
+};
+})();
