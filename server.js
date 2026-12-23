@@ -1,0 +1,104 @@
+import express from 'express';
+import http from 'http';
+import { Server } from 'socket.io';
+import { createClient } from '@supabase/supabase-js';
+
+const { SUPABASE_URL: url, SUPABASE_ANON_KEY: key, TURN_URL, TURN_USER, TURN_PASS, PORT = 3000 } = process.env;
+if (!url || !key) throw new Error('SUPABASE_URL et SUPABASE_ANON_KEY sont requis');
+
+// Une clé secrète serait envoyée au navigateur par /config : on refuse de démarrer.
+const role = key.split('.')[1] && JSON.parse(Buffer.from(key.split('.')[1], 'base64url')).role;
+if (key.startsWith('sb_secret_') || role === 'service_role') throw new Error('Utilisez la clé publique, jamais la clé secrète');
+
+const SCENARIOS = {
+  'last-games': ['The Last Games', 15], airship: ['100 Days Airship', 6], submarine: ['Deep Submarine', 6],
+  prison: ['Prison 10', 10], island: ['Lost Island', 12], hotel: ['Abandoned Hotel', 8],
+  apocalypse: ['Apocalypse City', 20], station: ['Space Station', 6]
+};
+const W = 1200, H = 700, RANGE = 260, SPEED = 220;
+const rooms = new Map();
+const app = express(), server = http.createServer(app), io = new Server(server, { maxHttpBufferSize: 1e5 });
+app.use(express.static('public'));
+app.get('/health', (_, res) => res.json({ ok: true, rooms: rooms.size }));
+app.get('/config', (_, res) => res.json({ url, key }));
+
+io.use(async (s, next) => {
+  const token = s.handshake.auth.token;
+  const db = createClient(url, key, { global: { headers: { Authorization: `Bearer ${token}` } } });
+  const { data: { user } } = await db.auth.getUser(token);
+  if (!user?.email_confirmed_at) return next(new Error('Session invalide ou e-mail non vérifié'));
+  const { data } = await db.from('profiles').select('pseudo').eq('id', user.id).single();
+  if (!data) return next(new Error('Profil introuvable'));
+  s.data = { uid: user.id, pseudo: data.pseudo, last: 0 };
+  next();
+});
+
+const lobby = () => ({
+  scenarios: SCENARIOS,
+  rooms: [...rooms.values()].filter(r => !r.private).map(r => ({ code: r.code, scenario: r.scenario, count: r.players.size }))
+});
+const publish = () => io.emit('lobby', lobby());
+
+function leave(s) {
+  const r = rooms.get(s.data.room);
+  if (!r) return;
+  r.players.delete(s.id); s.leave(r.code); s.data.room = null;
+  io.to(r.code).emit('chat', { from: 'Système', text: `${s.data.pseudo} est parti` });
+  if (!r.players.size) rooms.delete(r.code);
+  publish();
+}
+function join(s, r, reply) {
+  if (!r) return reply({ error: 'Partie introuvable' });
+  if ([...r.players.values()].some(p => p.uid === s.data.uid)) return reply({ error: 'Vous êtes déjà dans cette partie' });
+  if (r.players.size >= SCENARIOS[r.scenario][1]) return reply({ error: 'Partie complète' });
+  leave(s);
+  r.players.set(s.id, { uid: s.data.uid, pseudo: s.data.pseudo, x: 200 + Math.random() * 800, y: 150 + Math.random() * 400, dx: 0, dy: 0 });
+  s.data.room = r.code; s.join(r.code);
+  reply({ code: r.code, title: SCENARIOS[r.scenario][0] });
+  io.to(r.code).emit('chat', { from: 'Système', text: `${s.data.pseudo} est arrivé` });
+  publish();
+}
+
+io.on('connection', s => {
+  const ice = [{ urls: 'stun:stun.l.google.com:19302' }];
+  if (TURN_URL) ice.push({ urls: TURN_URL, username: TURN_USER, credential: TURN_PASS });
+  s.emit('ice', ice); s.emit('lobby', lobby());
+  const on = (ev, fn) => s.on(ev, (d, cb) => fn(d ?? {}, typeof cb === 'function' ? cb : () => {}));
+  on('create', (d, reply) => {
+    if (!Object.hasOwn(SCENARIOS, d.scenario)) return reply({ error: 'Scénario inconnu' });
+    leave(s);
+    if (rooms.size >= 200) return reply({ error: 'Serveur saturé' });
+    let code; do code = Math.random().toString(36).slice(2, 8).toUpperCase(); while (rooms.has(code));
+    const r = { code, scenario: d.scenario, private: !!d.private, players: new Map() };
+    rooms.set(code, r); join(s, r, reply);
+  });
+  on('join', (d, reply) => join(s, rooms.get(String(d.code).trim().toUpperCase()), reply));
+  on('leave', () => leave(s));
+  on('input', d => {
+    const p = rooms.get(s.data.room)?.players.get(s.id);
+    if (p) { p.dx = Math.sign(+d.dx || 0); p.dy = Math.sign(+d.dy || 0); }
+  });
+  on('chat', d => {
+    const text = String(d.text || '').trim().slice(0, 300);
+    if (!text || !s.data.room || Date.now() - s.data.last < 700) return;
+    s.data.last = Date.now();
+    io.to(s.data.room).emit('chat', { from: s.data.pseudo, text });
+  });
+  on('signal', d => {
+    const r = rooms.get(s.data.room), a = r?.players.get(s.id), b = r?.players.get(d.to);
+    if (a && b && Math.hypot(a.x - b.x, a.y - b.y) < RANGE) io.to(d.to).emit('signal', { from: s.id, data: d.data });
+  });
+  s.on('disconnect', () => leave(s));
+});
+
+setInterval(() => {
+  for (const r of rooms.values()) {
+    for (const p of r.players.values()) {
+      const n = Math.hypot(p.dx, p.dy) || 1;
+      p.x = Math.max(20, Math.min(W - 20, p.x + p.dx / n * SPEED / 20));
+      p.y = Math.max(20, Math.min(H - 20, p.y + p.dy / n * SPEED / 20));
+    }
+    io.to(r.code).emit('state', [...r.players].map(([id, p]) => ({ id, pseudo: p.pseudo, x: p.x, y: p.y })));
+  }
+}, 50);
+server.listen(PORT, () => console.log('LASTWORLD sur le port ' + PORT));
