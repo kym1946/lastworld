@@ -3,12 +3,11 @@ import http from 'http';
 import { Server } from 'socket.io';
 import { createClient } from '@supabase/supabase-js';
 
-const { SUPABASE_URL: url, SUPABASE_ANON_KEY: key, TURN_URL, TURN_USER, TURN_PASS, PORT = 3000 } = process.env;
-if (!url || !key) throw new Error('SUPABASE_URL et SUPABASE_ANON_KEY sont requis');
-
-// Une clé secrète serait envoyée au navigateur par /config : on refuse de démarrer.
-const role = key.split('.')[1] && JSON.parse(Buffer.from(key.split('.')[1], 'base64url')).role;
-if (key.startsWith('sb_secret_') || role === 'service_role') throw new Error('Utilisez la clé publique, jamais la clé secrète');
+// Valeurs publiques du projet (visibles dans le navigateur par conception). La sécurité repose sur les règles RLS.
+const env = name => process.env[name]?.trim() || '';
+const url = /^https:\/\/[a-z0-9]+\.supabase\.co\/?$/.test(env('SUPABASE_URL')) ? env('SUPABASE_URL') : 'https://ioaexjlbmgmbbgzgbydm.supabase.co';
+const key = env('SUPABASE_ANON_KEY').startsWith('sb_publishable_') ? env('SUPABASE_ANON_KEY') : 'sb_publishable_3Ac99wKUxygEqvxSxtfzzA_q2YeUG_J';
+const { TURN_URL, TURN_USER, TURN_PASS, PORT = 3000 } = process.env;
 
 const SCENARIOS = {
   'last-games': ['The Last Games', 15], airship: ['100 Days Airship', 6], submarine: ['Deep Submarine', 6],
