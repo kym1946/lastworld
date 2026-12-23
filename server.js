@@ -23,12 +23,12 @@ const app = express(), server = http.createServer(app), io = new Server(server, 
 // La page est cherchée dans public/ puis à la racine, même renommée par le navigateur (« index (1).html »).
 const root = path.dirname(fileURLToPath(import.meta.url));
 app.get('/', (_, res) => {
-  for (const dir of [path.join(root, 'public'), root]) {
-    const files = fs.existsSync(dir) ? fs.readdirSync(dir).filter(f => /^index.*\.html$/i.test(f)) : [];
-    const newest = files.find(f => fs.readFileSync(path.join(dir, f), 'utf8').includes('v0.1.3')) || files[0];
-    if (newest) return res.sendFile(path.join(dir, newest));
-  }
-  res.status(404).send('index.html est absent du dépôt GitHub.');
+  // Parmi tous les fichiers index*.html, on sert celui qui porte le numéro de version le plus élevé.
+  const version = f => Number(fs.readFileSync(f, 'utf8').match(/v0\.1\.(\d+)/)?.[1] ?? 0);
+  const files = [path.join(root, 'public'), root].filter(d => fs.existsSync(d))
+    .flatMap(d => fs.readdirSync(d).filter(f => /^index.*\.html$/i.test(f)).map(f => path.join(d, f)));
+  if (!files.length) return res.status(404).send('index.html est absent du dépôt GitHub.');
+  res.set('Cache-Control', 'no-store').sendFile(files.sort((x, y) => version(y) - version(x))[0]);
 });
 app.use(express.static(path.join(root, 'public')));
 app.get('/health', (_, res) => res.json({ ok: true, rooms: rooms.size }));
