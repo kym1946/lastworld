@@ -10,28 +10,47 @@ button{cursor:pointer;background:#526BFF;border:0;font-weight:600}button.alt{bac
 #list div{display:flex;justify-content:space-between;align-items:center;border-top:1px solid #242936;padding:14px 0}
 #list b{font:800 22px Sora,sans-serif}canvas{width:100%;background:#151821;border-bottom:4px solid #E63946}
 #log{height:180px;overflow:auto;background:#151821;padding:10px}[hidden]{display:none!important}
+#msg:not(:empty){background:#242936;border-left:4px solid #E63946;padding:12px 16px}
+.card{background:#151821;border:1px solid #242936;border-radius:8px;padding:20px;margin-bottom:16px}
+.card input:not([type=checkbox]),.card select{background:#08090D}#auth,#mail,#reset{max-width:440px;margin:auto}
+.tabs{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:16px}.tabs button{background:#242936}.tabs button[aria-pressed=true]{background:#526BFF}
+#auth label{display:block;margin:8px 0}.big{width:100%;margin:8px 0}.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}
 </style></head><body>
-<header><b style="font-family:Sora">LASTWORLD <small>v0.1.3</small></b><span class="row"><span id="me"></span><button id="out" class="alt" hidden>Se déconnecter</button></span></header>
+<header><b style="font-family:Sora">LASTWORLD <small>v0.1.4</small></b><span class="row"><span id="me"></span><button id="out" class="alt" hidden>Se déconnecter</button></span></header>
 <main>
 <p id="msg" role="status"></p>
-<section id="auth">
-  <h1>Entrez dans la partie.</h1>
-  <input id="email" type="email" placeholder="Adresse e-mail" autocomplete="email">
-  <input id="pass" type="password" placeholder="Mot de passe (8 caractères minimum)">
-  <button id="login">Se connecter</button> <button id="forgot" class="alt">Mot de passe oublié</button>
-  <h2 style="margin-top:28px">Créer un compte</h2>
-  <p>Remplissez aussi l’e-mail et le mot de passe ci-dessus.</p>
-  <input id="pseudo" placeholder="Pseudo (3 à 20 caractères)" maxlength="20">
-  <input id="pass2" type="password" placeholder="Confirmez le mot de passe">
-  <label><input id="ok" type="checkbox" style="width:auto"> J’accepte les conditions d’utilisation et la politique de confidentialité</label>
-  <p><button id="signup">Créer mon compte</button></p>
+<section id="auth" class="card">
+  <h2>Bienvenue sur LASTWORLD</h2>
+  <div class="tabs"><button id="tabIn" aria-pressed="true">J’ai un compte</button><button id="tabUp" aria-pressed="false">Je suis nouveau</button></div>
+  <label>Adresse e-mail<input id="email" type="email" autocomplete="email"></label>
+  <label>Mot de passe (8 caractères minimum)<input id="pass" type="password"></label>
+  <div id="extra" hidden>
+    <label>Confirmez le mot de passe<input id="pass2" type="password"></label>
+    <label>Pseudo (3 à 20 caractères)<input id="pseudo" maxlength="20"></label>
+    <label><input id="ok" type="checkbox"> J’accepte les conditions d’utilisation et la politique de confidentialité</label>
+    <button id="signup" class="big">Créer mon compte</button>
+  </div>
+  <div id="signin"><button id="login" class="big">Se connecter</button><button id="forgot" class="alt big">Mot de passe oublié ?</button></div>
 </section>
-<section id="reset" hidden><input id="newpass" type="password" placeholder="Nouveau mot de passe"> <button id="save">Enregistrer le mot de passe</button></section>
+<section id="mail" class="card" hidden>
+  <h2>📩 Un e-mail a été envoyé</h2>
+  <p>Adresse : <b id="sentTo"></b></p>
+  <p>1. Ouvrez votre boîte mail (regardez aussi les spams).<br>2. Cliquez sur le lien de confirmation.<br>3. Revenez ici et connectez-vous.</p>
+  <p>Rien reçu ? Si vous avez déjà un compte, connectez-vous directement.</p>
+  <button id="back" class="big">Retour à la connexion</button>
+</section>
+<section id="reset" class="card" hidden><h2>Nouveau mot de passe</h2><input id="newpass" type="password" aria-label="Nouveau mot de passe"> <button id="save">Enregistrer</button></section>
 <section id="hub" hidden>
-  <h1>Choisissez votre monde.</h1>
-  <div class="row"><select id="scen" aria-label="Scénario"></select><label><input id="priv" type="checkbox"> Privée</label><button id="create">Créer la partie</button></div>
-  <div class="row"><input id="code" placeholder="Code d’invitation" aria-label="Code d’invitation"><button id="join" class="alt">Rejoindre</button></div>
-  <div id="list"></div>
+  <h1>Que voulez-vous faire ?</h1>
+  <div class="cols">
+    <div class="card"><h2>1. Créer une partie</h2><p>Choisissez un univers, puis invitez vos amis avec le code.</p>
+      <select id="scen" class="big" aria-label="Univers"></select>
+      <label><input id="priv" type="checkbox"> Partie privée (sur invitation)</label><button id="create" class="big">Créer la partie</button></div>
+    <div class="card"><h2>2. Rejoindre un ami</h2><p>Tapez le code à 6 caractères qu’il vous a donné.</p>
+      <input id="code" class="big" maxlength="6" aria-label="Code d’invitation" placeholder="Exemple : A1B2C3"><button id="join" class="big">Rejoindre</button></div>
+  </div>
+  <div class="card"><h2>3. Parties publiques en cours</h2><div id="list"></div></div>
+  <p>Pour l’instant, chaque univers est un salon : déplacement, chat et vocal. Les épreuves arrivent plus tard.</p>
 </section>
 <section id="game" hidden>
   <h2 id="title"></h2>
@@ -52,19 +71,31 @@ const $ = id => document.getElementById(id), say = t => $('msg').textContent = t
 const sb = window.supabase.createClient('https://ioaexjlbmgmbbgzgbydm.supabase.co', 'sb_publishable_3Ac99wKUxygEqvxSxtfzzA_q2YeUG_J');
 let socket, ice = [], players = [], stream, track, talking = false, sent = '';
 const peers = new Map(), keys = new Set();
-const show = id => ['auth','reset','hub','game'].forEach(s => $(s).hidden = s !== id);
+const show = id => ['auth','mail','reset','hub','game'].forEach(s => $(s).hidden = s !== id);
 const FR = { 'Invalid login credentials': 'E-mail ou mot de passe incorrect.', 'Email not confirmed': 'Confirmez d’abord votre adresse e-mail.',
   'Database error saving new user': 'Inscription impossible : ce pseudo est peut-être déjà pris.', 'email rate limit exceeded': 'Trop d’e-mails envoyés. Réessayez plus tard.' };
 const run = async (p, ok) => { try { const { error } = await p; say(error ? FR[error.message] || error.message : ok); } catch { say('Service injoignable. Réessayez.'); } };
 const creds = () => ({ email: $('email').value.trim(), password: $('pass').value });
 
 $('login').onclick = () => run(sb.auth.signInWithPassword(creds()));
-$('signup').onclick = () => {
+const tab = up => { $('extra').hidden = !up; $('signin').hidden = up; $('tabUp').setAttribute('aria-pressed', up); $('tabIn').setAttribute('aria-pressed', !up); say(); };
+$('tabUp').onclick = () => tab(true);
+$('tabIn').onclick = () => tab(false);
+$('back').onclick = () => { tab(false); show('auth'); };
+$('signup').onclick = async () => {
   const c = creds(), pseudo = $('pseudo').value.trim();
-  if (pseudo.length < 3 || c.password.length < 8 || c.password !== $('pass2').value || !$('ok').checked)
-    return say('Vérifiez le pseudo, les deux mots de passe et la case d’acceptation.');
-  run(sb.auth.signUp({ ...c, options: { data: { pseudo }, emailRedirectTo: location.origin } }),
-    'Ouvrez l’e-mail de vérification pour activer votre compte.');
+  if (!c.email) return say('Écrivez votre adresse e-mail.');
+  if (c.password.length < 8) return say('Le mot de passe doit faire au moins 8 caractères.');
+  if (c.password !== $('pass2').value) return say('Les deux mots de passe sont différents.');
+  if (pseudo.length < 3) return say('Le pseudo doit faire au moins 3 caractères.');
+  if (!$('ok').checked) return say('Cochez la case d’acceptation.');
+  say('Envoi en cours…'); $('signup').disabled = true;
+  try {
+    const { error } = await sb.auth.signUp({ ...c, options: { data: { pseudo }, emailRedirectTo: location.origin } });
+    if (error) return say(FR[error.message] || error.message);
+    say(); $('sentTo').textContent = c.email; show('mail');
+  } catch { say('Service injoignable. Réessayez.'); }
+  finally { $('signup').disabled = false; }
 };
 $('forgot').onclick = () => run(sb.auth.resetPasswordForEmail($('email').value.trim(), { redirectTo: location.origin }), 'E-mail de réinitialisation demandé.');
 $('save').onclick = async () => {
