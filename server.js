@@ -1,5 +1,6 @@
 import express from 'express';
 import http from 'http';
+import './maps.js';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -17,7 +18,7 @@ const SCENARIOS = {
   prison: ['Prison 10', 10], island: ['Lost Island', 12], hotel: ['Abandoned Hotel', 8],
   apocalypse: ['Apocalypse City', 20], station: ['Space Station', 6]
 };
-const W = 1200, H = 700, RANGE = 260, SPEED = 220;
+const RANGE = 260, SPEED = 220;
 const rooms = new Map();
 const app = express(), server = http.createServer(app), io = new Server(server, { maxHttpBufferSize: 1e5 });
 // La page est cherchée dans public/ puis à la racine, même renommée par le navigateur (« index (1).html »).
@@ -31,6 +32,7 @@ app.get('/', (_, res) => {
   res.set('Cache-Control', 'no-store').sendFile(files.sort((x, y) => version(y) - version(x))[0]);
 });
 app.use(express.static(path.join(root, 'public')));
+app.get('/maps.js', (_, res) => res.sendFile(path.join(root, 'maps.js')));
 app.get('/health', (_, res) => res.json({ ok: true, rooms: rooms.size }));
 app.get('/config', (_, res) => res.json({ url, key }));
 
@@ -64,9 +66,11 @@ function join(s, r, reply) {
   if ([...r.players.values()].some(p => p.uid === s.data.uid)) return reply({ error: 'Vous êtes déjà dans cette partie' });
   if (r.players.size >= SCENARIOS[r.scenario][1]) return reply({ error: 'Partie complète' });
   leave(s);
-  r.players.set(s.id, { uid: s.data.uid, pseudo: s.data.pseudo, x: 200 + Math.random() * 800, y: 150 + Math.random() * 400, dx: 0, dy: 0 });
+  const free = spawns(MAPS[r.scenario]).filter(([x, y]) => [...r.players.values()].every(p => Math.hypot(p.x - x, p.y - y) > 36));
+  const [x, y] = free[Math.floor(Math.random() * free.length)];
+  r.players.set(s.id, { uid: s.data.uid, pseudo: s.data.pseudo, x, y, dx: 0, dy: 0 });
   s.data.room = r.code; s.join(r.code);
-  reply({ code: r.code, title: SCENARIOS[r.scenario][0] });
+  reply({ code: r.code, title: SCENARIOS[r.scenario][0], scenario: r.scenario, used: [...r.used] });
   io.to(r.code).emit('chat', { from: 'Système', text: `${s.data.pseudo} est arrivé` });
   publish();
 }
@@ -81,11 +85,20 @@ io.on('connection', s => {
     leave(s);
     if (rooms.size >= 200) return reply({ error: 'Serveur saturé' });
     let code; do code = Math.random().toString(36).slice(2, 8).toUpperCase(); while (rooms.has(code));
-    const r = { code, scenario: d.scenario, private: !!d.private, players: new Map() };
+    const r = { code, scenario: d.scenario, private: !!d.private, players: new Map(), used: new Set() };
     rooms.set(code, r); join(s, r, reply);
   });
   on('join', (d, reply) => join(s, rooms.get(String(d.code).trim().toUpperCase()), reply));
   on('leave', () => leave(s));
+  on('use', () => {
+    const r = rooms.get(s.data.room), p = r?.players.get(s.id);
+    if (!p) return;
+    const items = MAPS[r.scenario].items, i = items.findIndex(([, x, y], n) => !r.used.has(n) && Math.hypot(p.x - x, p.y - y) < 80);
+    if (i < 0) return;
+    r.used.add(i);
+    io.to(r.code).emit('used', [...r.used]);
+    io.to(r.code).emit('chat', { from: 'Système', text: `${s.data.pseudo} a activé : ${items[i][0]} (${r.used.size}/${items.length})${r.used.size === items.length ? '. Objectif réussi !' : ''}` });
+  });
   on('input', d => {
     const p = rooms.get(s.data.room)?.players.get(s.id);
     if (p) { p.dx = Math.sign(+d.dx || 0); p.dy = Math.sign(+d.dy || 0); }
@@ -105,10 +118,11 @@ io.on('connection', s => {
 
 setInterval(() => {
   for (const r of rooms.values()) {
+    const map = MAPS[r.scenario];
     for (const p of r.players.values()) {
-      const n = Math.hypot(p.dx, p.dy) || 1;
-      p.x = Math.max(20, Math.min(W - 20, p.x + p.dx / n * SPEED / 20));
-      p.y = Math.max(20, Math.min(H - 20, p.y + p.dy / n * SPEED / 20));
+      const n = Math.hypot(p.dx, p.dy) || 1, x = p.x + p.dx / n * SPEED / 20, y = p.y + p.dy / n * SPEED / 20;
+      if (!blocked(map, x, p.y)) p.x = x;
+      if (!blocked(map, p.x, y)) p.y = y;
     }
     io.to(r.code).emit('state', [...r.players].map(([id, p]) => ({ id, pseudo: p.pseudo, x: p.x, y: p.y })));
   }

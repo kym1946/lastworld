@@ -27,7 +27,7 @@ canvas{width:100%;border-radius:18px;border:1px solid var(--line);background:lin
 .row{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0;align-items:center}
 #log{height:190px;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px}
 </style></head><body>
-<header><b style="font-family:Sora">LASTWORLD <small>v0.1.5</small></b><span class="row"><span id="me"></span><button id="out" class="alt" hidden>Se déconnecter</button></span></header>
+<header><b style="font-family:Sora">LASTWORLD <small>v0.1.6</small></b><span class="row"><span id="me"></span><button id="out" class="alt" hidden>Se déconnecter</button></span></header>
 <main>
 <p id="msg" role="status"></p>
 <section id="auth" class="card">
@@ -68,7 +68,7 @@ canvas{width:100%;border-radius:18px;border:1px solid var(--line);background:lin
   <h2 id="title"></h2>
   <canvas id="cv" width="1200" height="700"></canvas>
   <div class="row"><button id="mic">Activer le micro</button><label><input id="open" type="checkbox"> Micro ouvert (sinon, maintenez V)</label><button id="quit" class="alt">Quitter la partie</button></div>
-  <p>Déplacez-vous avec ZQSD ou WASD. Vous entendez les joueurs situés dans votre cercle.</p>
+  <p>Déplacez-vous avec ZQSD ou WASD. Appuyez sur E près d’un point lumineux pour l’activer. Vous entendez les joueurs situés dans votre cercle.</p>
   <div id="log" aria-live="polite"></div>
   <div class="row"><input id="text" placeholder="Votre message" maxlength="300" style="flex:1"><button id="send">Envoyer</button></div>
 </section>
@@ -76,12 +76,13 @@ canvas{width:100%;border-radius:18px;border:1px solid var(--line);background:lin
 <script>addEventListener('error', e => document.getElementById('msg').textContent = 'Erreur : ' + e.message);</script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script src="/socket.io/socket.io.js"></script>
+<script src="/maps.js"></script>
 <script>
 (async () => {
 const $ = id => document.getElementById(id), say = t => $('msg').textContent = t || '';
 // Valeurs publiques par conception : la sécurité repose sur les règles RLS.
 const sb = window.supabase.createClient('https://ioaexjlbmgmbbgzgbydm.supabase.co', 'sb_publishable_3Ac99wKUxygEqvxSxtfzzA_q2YeUG_J');
-let socket, ice = [], players = [], stream, track, talking = false, sent = '';
+let socket, ice = [], players = [], stream, track, talking = false, sent = '', map, used = [];
 const peers = new Map(), keys = new Set();
 const show = id => ['auth','mail','reset','hub','game'].forEach(s => $(s).hidden = s !== id);
 const FR = { 'Invalid login credentials': 'E-mail ou mot de passe incorrect.', 'Email not confirmed': 'Confirmez d’abord votre adresse e-mail.',
@@ -153,6 +154,7 @@ function connect() {
     $('log').append(p); $('log').scrollTop = 1e9;
   });
   socket.on('state', list => { players = list; proximity(); draw(); });
+  socket.on('used', v => used = v);
   socket.on('signal', ({ from, data }) => {
     const p = peer(from);
     p.chain = p.chain.then(async () => {
@@ -169,7 +171,7 @@ function connect() {
 }
 function entered(r) {
   if (r.error) return say(r.error);
-  say(); $('log').replaceChildren(); $('title').textContent = `${r.title}, code ${r.code}`; show('game');
+  map = MAPS[r.scenario]; used = r.used; say(); $('log').replaceChildren(); $('title').textContent = `${r.title}, code ${r.code}`; show('game');
 }
 $('create').onclick = () => socket.emit('create', { scenario: $('scen').value, private: $('priv').checked }, entered);
 $('join').onclick = () => socket.emit('join', { code: $('code').value }, entered);
@@ -205,15 +207,64 @@ function proximity() {
   }
   [...peers.keys()].filter(id => !near.has(id)).forEach(close);
 }
+const patterns = {};
+function texture(g, color, planks) {
+  return patterns[color + planks] ||= (() => {
+    const c = document.createElement('canvas'), t = c.getContext('2d'); c.width = c.height = 120;
+    t.fillStyle = color; t.fillRect(0, 0, 120, 120);
+    for (let i = 0; i < 700; i++) { t.fillStyle = i % 2 ? '#ffffff0d' : '#00000018'; t.fillRect(i * 37 % 119, i * i * 13 % 117, 1 + i % 3, 1 + i % 2); }
+    if (planks) { t.fillStyle = '#00000030'; for (let y = 0; y < 120; y += 30) { t.fillRect(0, y, 120, 2); t.fillRect(y * 3 % 110, y, 2, 30); } }
+    return g.createPattern(c, 'repeat');
+  })();
+}
+const COLORS = { tree: '#1f5232', rock: '#6d6a66', crate: '#9a6b35', barrel: '#7a4a3a', car: '#8a3b32', table: '#6e4a2f', bench: '#4d4c46', bed: '#c9c4b8', console: '#2b4f73', pillar: '#b9a98a', pipe: '#5f7d80', water: '#1d6f93' };
+function prop(g, [type, x, y, w, h]) {
+  const round = ['tree', 'rock', 'barrel', 'pillar'].includes(type);
+  const shape = (dx, color) => { g.fillStyle = color; g.beginPath(); round ? g.ellipse(x + w / 2 + dx, y + h / 2 + dx, w / 2, h / 2, 0, 0, 7) : g.roundRect(x + dx, y + dx, w, h, type === 'car' ? 22 : 6); g.fill(); };
+  if (type !== 'water') shape(10, '#0006');
+  shape(0, COLORS[type]);
+  g.fillStyle = '#ffffff30';
+  if (type === 'tree') { g.beginPath(); g.arc(x + w * .38, y + h * .35, w * .22, 0, 7); g.fill(); }
+  else if (type === 'crate') { g.strokeStyle = '#4a2f14'; g.lineWidth = 4; g.strokeRect(x + 5, y + 5, w - 10, h - 10); g.beginPath(); g.moveTo(x + 5, y + 5); g.lineTo(x + w - 5, y + h - 5); g.stroke(); }
+  else if (type === 'bed') g.fillRect(x + 8, y + 8, w * .25, h - 16);
+  else if (type === 'car') { g.fillRect(x + w * .25, y + h * .15, w * .5, h * .25); g.fillRect(x + w * .25, y + h * .65, w * .5, h * .2); }
+  else if (type === 'console') for (let k = 10; k < Math.max(w, h) - 10; k += 26) { g.fillStyle = '#7cf6c4'; g.fillRect(x + (w > h ? k : w / 2 - 5), y + (w > h ? h / 2 - 5 : k), 10, 10); }
+  else g.fillRect(x + w * .15, y + h * .15, w * .7, 6);
+}
 function draw() {
-  const g = $('cv').getContext('2d'); g.clearRect(0, 0, 1200, 700);
-  g.font = '600 18px Inter'; g.textAlign = 'center';
+  const g = $('cv').getContext('2d'), me = players.find(p => p.id === socket.id); if (!me || !map) return;
+  const cx = Math.max(0, Math.min(1200, me.x - 600)), cy = Math.max(0, Math.min(900, me.y - 350));
+  g.save(); g.translate(-cx, -cy);
+  g.fillStyle = texture(g, map.ground); g.fillRect(0, 0, 2400, 1600);
+  g.fillStyle = '#00000028'; for (const p of map.paths) g.fillRect(...p);
+  for (const [, x, y, w, h] of map.rooms) { g.fillStyle = texture(g, map.floor, true); g.fillRect(x, y, w, h); }
+  g.textAlign = 'center'; g.font = '800 26px Sora'; g.fillStyle = '#ffffff55';
+  for (const [name, x, y, w, h] of map.rooms) g.fillText(name, x + w / 2, y + h / 2);
+  for (const p of map.props) prop(g, p);
+  g.fillStyle = '#0007'; for (const [x, y, w, h] of map.walls) g.fillRect(x + 9, y + 12, w, h);
+  g.fillStyle = map.wall; for (const w of map.walls) g.fillRect(...w);
+  g.lineWidth = 16; g.strokeStyle = map.wall; g.strokeRect(0, 0, 2400, 1600);
+  g.font = '600 17px Inter';
+  map.items.forEach(([name, x, y], i) => {
+    g.shadowBlur = 30; g.shadowColor = g.fillStyle = used.includes(i) ? '#4ade80' : '#ffd166';
+    g.beginPath(); g.arc(x, y, 13, 0, 7); g.fill(); g.shadowBlur = 0; g.fillText(name, x, y - 24);
+  });
   for (const p of players) {
-    const mine = p.id === socket.id;
-    g.fillStyle = mine ? '#E63946' : '#526BFF'; g.beginPath(); g.arc(p.x, p.y, 18, 0, 7); g.fill();
-    if (mine) { g.strokeStyle = '#526BFF'; g.beginPath(); g.arc(p.x, p.y, 260, 0, 7); g.stroke(); }
-    g.fillStyle = '#F1F2F5'; g.fillText(p.pseudo, p.x, p.y - 28);
+    g.fillStyle = '#0007'; g.beginPath(); g.ellipse(p.x + 5, p.y + 12, 19, 10, 0, 0, 7); g.fill();
+    g.fillStyle = p.id === socket.id ? '#E63946' : '#526BFF'; g.beginPath(); g.arc(p.x, p.y, 18, 0, 7); g.fill();
+    g.fillStyle = '#f2c9a0'; g.beginPath(); g.arc(p.x, p.y - 4, 9, 0, 7); g.fill();
+    g.fillStyle = '#fff'; g.fillText(p.pseudo, p.x, p.y - 28);
   }
+  g.restore();
+  const light = g.createRadialGradient(me.x - cx, me.y - cy, 120, me.x - cx, me.y - cy, map.dark ? 480 : 850);
+  light.addColorStop(0, '#0000'); light.addColorStop(1, map.dark ? '#000e' : '#0008');
+  g.fillStyle = light; g.fillRect(0, 0, 1200, 700);
+  g.fillStyle = '#000b'; g.fillRect(984, 12, 204, 140);
+  const mini = (x, y, w, h, c) => { g.fillStyle = c; g.fillRect(986 + x / 12, 14 + y / 12, w / 12, h / 12); };
+  for (const [, x, y, w, h] of map.rooms) mini(x, y, w, h, map.floor);
+  map.items.forEach(([, x, y], i) => mini(x - 25, y - 25, 50, 50, used.includes(i) ? '#4ade80' : '#ffd166'));
+  for (const p of players) mini(p.x - 30, p.y - 30, 60, 60, p.id === socket.id ? '#E63946' : '#526BFF');
+  g.textAlign = 'left'; g.font = '800 22px Sora'; g.fillStyle = '#fff'; g.fillText(map.name, 20, 34);
 }
 const mute = () => { if (track) track.enabled = $('open').checked || talking; };
 $('mic').onclick = async () => {
@@ -234,7 +285,7 @@ function move() {
 onkeydown = e => {
   if (/INPUT|SELECT/.test(e.target.tagName) && e.target.type !== 'checkbox') return;
   if (!$('game').hidden && e.code.startsWith('Arrow')) e.preventDefault();
-  keys.add(e.code); if (e.code === 'KeyV') { talking = true; mute(); } move();
+  keys.add(e.code); if (e.code === 'KeyV') { talking = true; mute(); } if (e.code === 'KeyE' && !e.repeat && socket) socket.emit('use'); move();
 };
 onkeyup = e => { keys.delete(e.code); if (e.code === 'KeyV') { talking = false; mute(); } move(); };
 onblur = () => { keys.clear(); talking = false; mute(); move(); };
