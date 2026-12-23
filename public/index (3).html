@@ -1,0 +1,193 @@
+<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>LASTWORLD</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Sora:wght@800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;background:#08090D;color:#F1F2F5;font:15px/1.5 Inter,sans-serif}
+header,main{max-width:1200px;margin:auto;padding:20px}header{display:flex;justify-content:space-between;align-items:center}
+h1,h2{font-family:Sora,sans-serif;margin:0 0 12px}h1{font-size:clamp(34px,7vw,76px);line-height:1.05}
+input,select,button{font:inherit;color:inherit;background:#151821;border:1px solid #242936;border-radius:4px;padding:10px 12px}
+button{cursor:pointer;background:#526BFF;border:0;font-weight:600}button.alt{background:#242936}:focus-visible{outline:2px solid #F1F2F5}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0;align-items:center}#auth{max-width:420px}#auth input{width:100%;margin-bottom:8px}
+#list div{display:flex;justify-content:space-between;align-items:center;border-top:1px solid #242936;padding:14px 0}
+#list b{font:800 22px Sora,sans-serif}canvas{width:100%;background:#151821;border-bottom:4px solid #E63946}
+#log{height:180px;overflow:auto;background:#151821;padding:10px}[hidden]{display:none!important}
+</style></head><body>
+<header><b style="font-family:Sora">LASTWORLD <small>v0.1.3</small></b><span class="row"><span id="me"></span><button id="out" class="alt" hidden>Se déconnecter</button></span></header>
+<main>
+<p id="msg" role="status"></p>
+<section id="auth">
+  <h1>Entrez dans la partie.</h1>
+  <input id="email" type="email" placeholder="Adresse e-mail" autocomplete="email">
+  <input id="pass" type="password" placeholder="Mot de passe (8 caractères minimum)">
+  <button id="login">Se connecter</button> <button id="forgot" class="alt">Mot de passe oublié</button>
+  <h2 style="margin-top:28px">Créer un compte</h2>
+  <p>Remplissez aussi l’e-mail et le mot de passe ci-dessus.</p>
+  <input id="pseudo" placeholder="Pseudo (3 à 20 caractères)" maxlength="20">
+  <input id="pass2" type="password" placeholder="Confirmez le mot de passe">
+  <label><input id="ok" type="checkbox" style="width:auto"> J’accepte les conditions d’utilisation et la politique de confidentialité</label>
+  <p><button id="signup">Créer mon compte</button></p>
+</section>
+<section id="reset" hidden><input id="newpass" type="password" placeholder="Nouveau mot de passe"> <button id="save">Enregistrer le mot de passe</button></section>
+<section id="hub" hidden>
+  <h1>Choisissez votre monde.</h1>
+  <div class="row"><select id="scen" aria-label="Scénario"></select><label><input id="priv" type="checkbox"> Privée</label><button id="create">Créer la partie</button></div>
+  <div class="row"><input id="code" placeholder="Code d’invitation" aria-label="Code d’invitation"><button id="join" class="alt">Rejoindre</button></div>
+  <div id="list"></div>
+</section>
+<section id="game" hidden>
+  <h2 id="title"></h2>
+  <canvas id="cv" width="1200" height="700"></canvas>
+  <div class="row"><button id="mic">Activer le micro</button><label><input id="open" type="checkbox"> Micro ouvert (sinon, maintenez V)</label><button id="quit" class="alt">Quitter la partie</button></div>
+  <p>Déplacez-vous avec ZQSD ou WASD. Vous entendez les joueurs situés dans votre cercle.</p>
+  <div id="log" aria-live="polite"></div>
+  <div class="row"><input id="text" placeholder="Votre message" maxlength="300" style="flex:1"><button id="send">Envoyer</button></div>
+</section>
+</main>
+<script>addEventListener('error', e => document.getElementById('msg').textContent = 'Erreur : ' + e.message);</script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="/socket.io/socket.io.js"></script>
+<script>
+(async () => {
+const $ = id => document.getElementById(id), say = t => $('msg').textContent = t || '';
+// Valeurs publiques par conception : la sécurité repose sur les règles RLS.
+const sb = window.supabase.createClient('https://ioaexjlbmgmbbgzgbydm.supabase.co', 'sb_publishable_3Ac99wKUxygEqvxSxtfzzA_q2YeUG_J');
+let socket, ice = [], players = [], stream, track, talking = false, sent = '';
+const peers = new Map(), keys = new Set();
+const show = id => ['auth','reset','hub','game'].forEach(s => $(s).hidden = s !== id);
+const FR = { 'Invalid login credentials': 'E-mail ou mot de passe incorrect.', 'Email not confirmed': 'Confirmez d’abord votre adresse e-mail.',
+  'Database error saving new user': 'Inscription impossible : ce pseudo est peut-être déjà pris.', 'email rate limit exceeded': 'Trop d’e-mails envoyés. Réessayez plus tard.' };
+const run = async (p, ok) => { try { const { error } = await p; say(error ? FR[error.message] || error.message : ok); } catch { say('Service injoignable. Réessayez.'); } };
+const creds = () => ({ email: $('email').value.trim(), password: $('pass').value });
+
+$('login').onclick = () => run(sb.auth.signInWithPassword(creds()));
+$('signup').onclick = () => {
+  const c = creds(), pseudo = $('pseudo').value.trim();
+  if (pseudo.length < 3 || c.password.length < 8 || c.password !== $('pass2').value || !$('ok').checked)
+    return say('Vérifiez le pseudo, les deux mots de passe et la case d’acceptation.');
+  run(sb.auth.signUp({ ...c, options: { data: { pseudo }, emailRedirectTo: location.origin } }),
+    'Ouvrez l’e-mail de vérification pour activer votre compte.');
+};
+$('forgot').onclick = () => run(sb.auth.resetPasswordForEmail($('email').value.trim(), { redirectTo: location.origin }), 'E-mail de réinitialisation demandé.');
+$('save').onclick = async () => {
+  const { error } = await sb.auth.updateUser({ password: $('newpass').value });
+  say(error ? error.message : 'Mot de passe modifié.'); if (!error) show('hub');
+};
+$('out').onclick = async () => { await sb.auth.signOut(); location.reload(); };
+sb.auth.onAuthStateChange((event, session) => setTimeout(() => {
+  if (session && !socket) connect();
+  if (event === 'PASSWORD_RECOVERY') show('reset');
+}));
+
+function connect() {
+  socket = io({ auth: cb => sb.auth.getSession().then(({ data }) => cb({ token: data.session?.access_token })) });
+  $('out').hidden = false; show('hub');
+  sb.auth.getUser().then(({ data }) => $('me').textContent = data.user?.user_metadata.pseudo || '');
+  socket.on('connect_error', e => say(e.message));
+  socket.on('disconnect', () => { drop(); show('hub'); say('Connexion perdue. Rejoignez la partie avec son code.'); });
+  socket.on('ice', v => ice = v);
+  socket.on('lobby', ({ scenarios, rooms }) => {
+    if (!$('scen').length) for (const [k, [n]] of Object.entries(scenarios)) $('scen').add(new Option(n, k));
+    $('list').replaceChildren(...rooms.map(r => {
+      const d = document.createElement('div'), b = document.createElement('b'), j = document.createElement('button');
+      b.textContent = scenarios[r.scenario][0];
+      j.textContent = `Rejoindre (${r.count}/${scenarios[r.scenario][1]})`;
+      j.onclick = () => socket.emit('join', { code: r.code }, entered);
+      d.append(b, j); return d;
+    }));
+    if (!rooms.length) $('list').textContent = 'Aucune partie publique. Créez la première.';
+  });
+  socket.on('chat', m => {
+    const p = document.createElement('div');
+    p.textContent = `${new Date().toLocaleTimeString('fr', { timeStyle: 'short' })} ${m.from} : ${m.text}`;
+    $('log').append(p); $('log').scrollTop = 1e9;
+  });
+  socket.on('state', list => { players = list; proximity(); draw(); });
+  socket.on('signal', ({ from, data }) => {
+    const p = peer(from);
+    p.chain = p.chain.then(async () => {
+      if (data.candidate) return p.pc.addIceCandidate(data.candidate);
+      await p.pc.setRemoteDescription(data.sdp);
+      if (data.sdp.type === 'offer') {
+        const t = p.pc.getTransceivers()[0];
+        t.direction = 'sendrecv'; await t.sender.replaceTrack(track || null);
+        await p.pc.setLocalDescription();
+        socket.emit('signal', { to: from, data: { sdp: p.pc.localDescription } });
+      }
+    }).catch(console.error);
+  });
+}
+function entered(r) {
+  if (r.error) return say(r.error);
+  say(); $('log').replaceChildren(); $('title').textContent = `${r.title}, code ${r.code}`; show('game');
+}
+$('create').onclick = () => socket.emit('create', { scenario: $('scen').value, private: $('priv').checked }, entered);
+$('join').onclick = () => socket.emit('join', { code: $('code').value }, entered);
+$('quit').onclick = () => { socket.emit('leave'); drop(); show('hub'); };
+$('send').onclick = () => { socket.emit('chat', { text: $('text').value }); $('text').value = ''; };
+$('text').onkeydown = e => e.key === 'Enter' && $('send').click();
+
+function peer(id) {
+  if (peers.has(id)) return peers.get(id);
+  const pc = new RTCPeerConnection({ iceServers: ice }), audio = new Audio();
+  audio.autoplay = true;
+  pc.onicecandidate = e => e.candidate && socket.emit('signal', { to: id, data: { candidate: e.candidate } });
+  pc.ontrack = e => { audio.srcObject = new MediaStream([e.track]); audio.play().catch(() => say('Cliquez sur la page pour entendre les voix.')); };
+  const p = { pc, audio, chain: Promise.resolve() };
+  peers.set(id, p); return p;
+}
+function close(id) { const p = peers.get(id); p.pc.close(); p.audio.srcObject = null; peers.delete(id); }
+function drop() { [...peers.keys()].forEach(close); players = []; }
+function proximity() {
+  const me = players.find(p => p.id === socket.id); if (!me) return;
+  const near = new Set();
+  for (const o of players) {
+    const d = Math.hypot(o.x - me.x, o.y - me.y);
+    if (o === me || d >= 260) continue;
+    near.add(o.id);
+    const isNew = !peers.has(o.id), p = peer(o.id);
+    p.audio.volume = Math.max(0, 1 - d / 260);
+    if (isNew && socket.id < o.id) p.chain = p.chain.then(async () => {
+      p.pc.addTransceiver(track || 'audio', { direction: 'sendrecv' });
+      await p.pc.setLocalDescription();
+      socket.emit('signal', { to: o.id, data: { sdp: p.pc.localDescription } });
+    }).catch(console.error);
+  }
+  [...peers.keys()].filter(id => !near.has(id)).forEach(close);
+}
+function draw() {
+  const g = $('cv').getContext('2d'); g.clearRect(0, 0, 1200, 700);
+  g.font = '600 18px Inter'; g.textAlign = 'center';
+  for (const p of players) {
+    const mine = p.id === socket.id;
+    g.fillStyle = mine ? '#E63946' : '#526BFF'; g.beginPath(); g.arc(p.x, p.y, 18, 0, 7); g.fill();
+    if (mine) { g.strokeStyle = '#526BFF'; g.beginPath(); g.arc(p.x, p.y, 260, 0, 7); g.stroke(); }
+    g.fillStyle = '#F1F2F5'; g.fillText(p.pseudo, p.x, p.y - 28);
+  }
+}
+const mute = () => { if (track) track.enabled = $('open').checked || talking; };
+$('mic').onclick = async () => {
+  if (track) { track.stop(); track = null; }
+  else try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    track = stream.getAudioTracks()[0]; mute();
+  } catch { return say('Micro refusé ou indisponible. Autorisez-le dans le navigateur.'); }
+  for (const { pc } of peers.values()) pc.getTransceivers()[0]?.sender.replaceTrack(track);
+  $('mic').textContent = track ? 'Désactiver le micro' : 'Activer le micro';
+};
+$('open').onchange = mute;
+function move() {
+  const h = (a, b) => keys.has(a) || keys.has(b);
+  const v = { dx: h('KeyD','ArrowRight') - h('KeyA','ArrowLeft'), dy: h('KeyS','ArrowDown') - h('KeyW','ArrowUp') };
+  const s = JSON.stringify(v); if (s !== sent && socket) { sent = s; socket.emit('input', v); }
+}
+onkeydown = e => {
+  if (/INPUT|SELECT/.test(e.target.tagName) && e.target.type !== 'checkbox') return;
+  if (!$('game').hidden && e.code.startsWith('Arrow')) e.preventDefault();
+  keys.add(e.code); if (e.code === 'KeyV') { talking = true; mute(); } move();
+};
+onkeyup = e => { keys.delete(e.code); if (e.code === 'KeyV') { talking = false; mute(); } move(); };
+onblur = () => { keys.clear(); talking = false; mute(); move(); };
+})().catch(e => {
+  console.error(e);
+  document.getElementById('msg').textContent = 'Le site n’a pas pu démarrer : ' + e.message;
+});
+</script></body></html>
