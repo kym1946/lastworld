@@ -105,7 +105,7 @@ globalThis.GAMES = {
     return g;
   },
   act(g, id, now) { const p = g.players.find(q => q.id === id); if (p?.alive && !g.winner) { g.logic.act(g, p, now); this.check(g); } },
-  leave(g, id) { const p = g.players.find(q => q.id === id); if (p?.alive && !g.winner) { p.alive = false; g.out.push(p); g.log.push(`${p.pseudo} a abandonné`); this.check(g); } },
+  leave(g, id) { const p = g.players.find(q => q.id === id); if (p?.alive && !g.winner) { p.quit = true; p.alive = false; g.out.push(p); g.log.push(`${p.pseudo} a abandonné`); this.check(g); } },
   step(g, now) {
     if (g.winner) return;
     const dt = Math.min(1, (now - g.last) / 1000); g.last = now;

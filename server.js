@@ -30,12 +30,15 @@ async function finish(r) {
   const ranking = GAMES.ranking(g), left = 300 - (Date.now() - g.started) / 1000;
   for (const p of g.players) { p.ready = false; p.alive = true; }
   sync(r);
+  // Victoire par abandon de tous les adversaires : aucun gain, pour éviter les points gratuits entre amis.
+  const forfeit = g.out.length > 0 && g.out.every(p => p.quit);
   const saves = await Promise.all(g.players.map(async p => {
+    if (forfeit) return null;
     try { return await store.update(p.uid, d => reward(d, { won: p === g.winner, rank: ranking.find(x => x.id === p.id).rank, left, multi: true, mode: g.mode, items: p.score, rooms: p.seen.size })); }
     catch (e) { console.error('Sauvegarde', e.message); return null; }
   }));
   const winner = { pseudo: g.winner.pseudo, level: saves[g.players.indexOf(g.winner)] ? view(saves[g.players.indexOf(g.winner)].data).level : null };
-  g.players.forEach((p, i) => { const x = saves[i]; io.to(p.id).emit('result', { won: p === g.winner, winner, ranking, seconds: Math.round(300 - left), saved: !!x?.saved, xp: x?.out.xp, coins: x?.out.coins, done: x?.out.done }); });
+  g.players.forEach((p, i) => { const x = saves[i]; if (p.quit) return; io.to(p.id).emit('result', { won: p === g.winner, winner, ranking, seconds: Math.round(300 - left), saved: !!x?.saved, xp: x?.out.xp, coins: x?.out.coins, done: forfeit ? ['Adversaires partis : aucune récompense'] : x?.out.done }); });
 }
 const app = express(), server = http.createServer(app), io = new Server(server, { maxHttpBufferSize: 1e5 });
 // La page est cherchée dans public/ puis à la racine, même renommée par le navigateur (« index (1).html »).
@@ -135,6 +138,10 @@ io.on('connection', s => {
     sync(r); reply({});
   });
   on('use', () => { const r = rooms.get(s.data.room); if (r?.playing) GAMES.act(r.game, s.id, Date.now()); });
+  on('input', d => {
+    const p = rooms.get(s.data.room)?.players.get(s.id);
+    if (p) { p.dx = Math.sign(+d.dx || 0); p.dy = Math.sign(+d.dy || 0); }
+  });
   on('chat', d => {
     const text = String(d.text || '').trim().slice(0, 300);
     if (!text || !s.data.room || Date.now() - s.data.last < 700) return;
