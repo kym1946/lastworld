@@ -35,7 +35,7 @@ const PAGES = {
   Inventaire: () => me ? [items(null, true)] : [],
   Profil: () => me ? [card(el('h2', `${$('me').textContent} · niveau ${me.level}`), el('p', `Parties : ${me.stats.games || 0} · Victoires : ${me.stats.wins || 0} · Objectifs : ${me.stats.items || 0}`), el('h2', 'Succès'), el('p', me.missions.filter(m => m.type === 'Principale' && m.status === 'Terminée').map(m => '🏆 ' + m.title).join(' · ') || 'Aucun pour l’instant'),
     el('h2', 'Historique'), ...me.history.map(h => el('p', `${new Date(h.date).toLocaleDateString('fr')} · ${MAPS[h.mode].name} · ${h.won ? 'Victoire' : h.rank ? h.rank + 'e' : 'Défaite'} · +${h.xp} XP`)))] : [],
-  'Paramètres': () => { const c = el('input'); c.type = 'checkbox'; c.checked = document.body.classList.contains('calm'); c.onchange = () => document.body.classList.toggle('calm', c.checked); const l = el('label'); l.append(c, ' Réduire les animations'); return [card(l)]; }
+  'Paramètres': () => { const c = el('input'); c.type = 'checkbox'; c.checked = document.body.classList.contains('calm'); c.onchange = () => document.body.classList.toggle('calm', c.checked); const l = el('label'); l.append(c, ' Réduire les animations'); return [card(l), card(el('h2', 'Aide'), btn('Revoir le tutoriel', () => tutorial()), btn('Plein écran', fullscreen))]; }
 };
 function render() {
   panel.replaceChildren(...PAGES[page]());
@@ -66,6 +66,43 @@ function drawHud() {
   if (hud.dataset.key !== key) { hud.dataset.key = key; hud.replaceChildren(...kids); }
 }
 setInterval(drawHud, 250);
+const fullscreen = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.().catch(() => {});
+const fsBtn = btn('⛶ Plein écran', fullscreen, 'alt'); $('quit').before(fsBtn);
+document.addEventListener('fullscreenchange', () => fsBtn.textContent = document.fullscreenElement ? '⛶ Quitter le plein écran' : '⛶ Plein écran');
+const tip = el('div', null, 'card'); tip.id = 'tuto'; tip.hidden = true; document.body.append(tip);
+document.head.append(el('style', `#tuto{position:fixed;z-index:7;left:50%;top:50%;transform:translate(-50%,-50%);width:min(420px,calc(100% - 24px));max-height:80vh;overflow:auto;text-align:center;border:2px solid #526BFF;margin:0}
+@media (min-width:900px){#tuto{left:auto;right:12px;transform:translateY(-50%)}}`));
+const seen = () => { try { return localStorage.getItem('lw_tuto'); } catch { return null; } };
+let step = -1;
+const STEPS = [
+  ['Se déplacer', 'Utilisez Z (haut), Q (gauche), S (bas), D (droite) ou les flèches. Sur téléphone, les boutons ▲◀▼▶. Essayez maintenant.', 'move'],
+  ['Interagir', 'Approchez-vous d’un point lumineux ou d’un joueur, puis appuyez sur E. Essayez la touche.', 'use'],
+  ['Votre objectif', () => (match && GAMES.RULES[match.mode]) || 'Chaque mode a ses règles, affichées en haut à gauche. Il n’y a qu’un seul vainqueur.'],
+  ['Lire l’écran', 'En haut à gauche : joueurs en jeu, vie, score et échéance. En bas à droite : la mini-carte.'],
+  ['Jouer ensemble', 'Cliquez sur « Prêt ». Le créateur lance la partie dès 2 joueurs prêts. Micro : maintenez V. Échap : pause.']
+];
+function paint() {
+  if (step < 0 || step >= STEPS.length) return stop();
+  const [title, text, wait] = STEPS[step];
+  tip.replaceChildren(el('p', `Tutoriel ${step + 1}/${STEPS.length}`), el('h2', title), el('p', typeof text === 'function' ? text() : text),
+    btn(step === STEPS.length - 1 ? 'Terminer' : wait ? 'Étape suivante' : 'Suivant', () => { step++; paint(); }, 'big'), btn('Passer le tutoriel', stop, 'alt'));
+  tip.hidden = false;
+}
+function stop() { step = -1; tip.hidden = true; try { localStorage.setItem('lw_tuto', '1'); } catch {} document.activeElement.blur(); }
+function tutorial() { step = 0; paint(); }
+addEventListener('keydown', e => {
+  const wait = STEPS[step]?.[2];
+  if (!wait || $('game').hidden) return;
+  const moved = ['z', 'q', 's', 'd'].includes(e.key?.toLowerCase()) || /^(Arrow|Key[WASD])/.test(e.code);
+  if (wait === 'move' ? moved : e.code === 'KeyE') setTimeout(() => { if (STEPS[step]?.[2] === wait) { step++; paint(); } }, 900);
+});
+new MutationObserver(() => {
+  const playing = !$('game').hidden;
+  if (playing === document.body.classList.contains('playing')) return;
+  document.body.classList.toggle('playing', playing);
+  if (playing && !seen()) tutorial();
+  if (!playing) { tip.hidden = true; step = -1; }
+}).observe($('game'), { attributes: true, attributeFilter: ['hidden'] });
 window.onSocket = s => {
   socket = s;
   s.on('connect', () => go('Accueil'));

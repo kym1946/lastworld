@@ -29,8 +29,27 @@ canvas{width:100%;border-radius:18px;border:1px solid var(--line);background:lin
 #pad{display:none;justify-content:space-between;align-items:center;user-select:none;touch-action:none;margin:12px 0}
 #pad button{width:58px;height:58px;padding:0;font-size:22px;touch-action:none;-webkit-touch-callout:none}#pad div{display:grid;grid-template-columns:repeat(3,58px);gap:6px}
 @media (pointer:coarse){#pad{display:flex}}
+body.playing{overflow:hidden}body.playing header{display:none}body.playing main{padding:0;margin:0;max-width:none}
+body.playing #game{position:fixed;inset:0;z-index:4;background:var(--bg)}body.playing #game>h2,body.playing #game>p{display:none}
+body.playing #cv{position:absolute;inset:0;width:100%;height:100%;border:0;border-radius:0}
+body.playing #game>.card{z-index:2;position:absolute;top:8px;left:8px;width:min(430px,calc(100% - 16px));max-height:36vh;overflow:auto;padding:10px 14px;margin:0;font-size:13px;background:#0b0d14d9}
+body.playing #game>.card h2{font-size:16px;margin:0 0 6px}body.playing #game>.card p{margin:4px 0}body.playing #game>.card button{padding:8px 12px}
+body.playing #game>.row{position:absolute;right:8px;top:8px;margin:0;justify-content:flex-end;max-width:calc(100% - 16px);font-size:13px}
+body.playing #game>.row:last-of-type{top:auto;bottom:8px;left:8px;right:auto;width:min(360px,45%);flex-wrap:nowrap}body.playing #game>.row:last-of-type input{min-width:0}
+body.playing #log{position:absolute;left:8px;bottom:64px;width:min(360px,45%);height:110px;background:#0b0d14b3;font-size:12px}
+body.playing #pad{position:absolute;left:8px;right:8px;bottom:185px;pointer-events:none}body.playing #pad button{pointer-events:auto}
+body.playing #msg{display:none}
+@media (max-width:700px){body.playing #game>.row{top:auto;bottom:185px;left:8px;justify-content:center}body.playing #pad{bottom:240px}body.playing #game>.row:last-of-type{width:calc(100% - 16px);bottom:8px}body.playing #log{display:none}}
+@media (pointer:coarse),(max-width:700px){
+body.playing #game>.row:not(:last-of-type){top:6px;bottom:auto;left:6px;right:6px;justify-content:center;gap:6px;font-size:12px}body.playing #game>.row:not(:last-of-type) button{padding:7px 10px}
+body.playing #game>.card{top:96px;max-height:28vh}body.playing #log{display:none}
+body.playing #pad{bottom:66px;margin:0}body.playing #pad button{width:50px;height:50px}body.playing #pad div{grid-template-columns:repeat(3,50px)}
+body.playing #game>.row:last-of-type{width:calc(100% - 12px);left:6px;bottom:6px}}
+@media (pointer:coarse) and (orientation:landscape){
+body.playing #game>.row:not(:last-of-type){left:46%}body.playing #game>.card{top:6px;width:44%;max-height:40vh}
+body.playing #pad{bottom:6px}body.playing #game>.row:last-of-type{left:30%;width:40%}}
 </style></head><body>
-<header><b style="font-family:Sora">LASTWORLD <small>v0.1.9</small></b><span class="row"><span id="me"></span><button id="out" class="alt" hidden>Se déconnecter</button></span></header>
+<header><b style="font-family:Sora">LASTWORLD <small>v0.1.10</small></b><span class="row"><span id="me"></span><button id="out" class="alt" hidden>Se déconnecter</button></span></header>
 <main>
 <p id="msg" role="status"></p>
 <section id="auth" class="card">
@@ -89,7 +108,7 @@ const $ = id => document.getElementById(id), say = t => $('msg').textContent = t
 // Valeurs publiques par conception : la sécurité repose sur les règles RLS.
 const sb = window.supabase.createClient('https://ioaexjlbmgmbbgzgbydm.supabase.co', 'sb_publishable_3Ac99wKUxygEqvxSxtfzzA_q2YeUG_J');
 let socket, ice = [], players = [], stream, track, talking = false, sent = '', map, used = [];
-const peers = new Map(), keys = new Set();
+const peers = new Map(), keys = new Map();
 const show = id => ['auth','mail','reset','hub','game'].forEach(s => $(s).hidden = s !== id);
 const FR = { 'Invalid login credentials': 'E-mail ou mot de passe incorrect.', 'Email not confirmed': 'Confirmez d’abord votre adresse e-mail.',
   'Database error saving new user': 'Inscription impossible : ce pseudo est peut-être déjà pris.', 'email rate limit exceeded': 'Trop d’e-mails envoyés. Réessayez plus tard.' };
@@ -177,12 +196,12 @@ function connect() {
 }
 function entered(r) {
   if (r.error) return say(r.error);
-  map = MAPS[r.scenario]; used = r.used; say(); $('log').replaceChildren(); $('title').textContent = `${r.title}, code ${r.code}`; show('game');
+  map = MAPS[r.scenario]; used = r.used; sent = ''; keys.clear(); document.activeElement.blur(); say(); $('log').replaceChildren(); $('title').textContent = `${r.title}, code ${r.code}`; show('game');
 }
 $('create').onclick = () => socket.emit('create', { scenario: $('scen').value, private: $('priv').checked }, entered);
 $('join').onclick = () => socket.emit('join', { code: $('code').value }, entered);
 $('quit').onclick = () => { socket.emit('leave'); drop(); show('hub'); };
-$('send').onclick = () => { socket.emit('chat', { text: $('text').value }); $('text').value = ''; };
+$('send').onclick = () => { socket.emit('chat', { text: $('text').value }); $('text').value = ''; $('text').blur(); };
 $('text').onkeydown = e => e.key === 'Enter' && $('send').click();
 
 function peer(id) {
@@ -239,7 +258,10 @@ function prop(g, [type, x, y, w, h]) {
 }
 function draw() {
   const g = $('cv').getContext('2d'), me = players.find(p => p.id === socket.id); if (!me || !map) return;
-  const cx = Math.max(0, Math.min(1200, me.x - 600)), cy = Math.max(0, Math.min(900, me.y - 350));
+  const cv = $('cv'), box = cv.getBoundingClientRect(), ratio = box.width / box.height || 1200 / 700;
+  const VH = ratio < 1 ? 1100 : 700, VW = Math.min(2400, Math.round(VH * ratio));
+  if (cv.width !== VW || cv.height !== VH) { cv.width = VW; cv.height = VH; }
+  const cx = Math.max(0, Math.min(2400 - VW, me.x - VW / 2)), cy = Math.max(0, Math.min(1600 - VH, me.y - VH / 2));
   g.save(); g.translate(-cx, -cy);
   g.fillStyle = texture(g, map.ground); g.fillRect(0, 0, 2400, 1600);
   g.fillStyle = '#00000028'; for (const p of map.paths) g.fillRect(...p);
@@ -275,13 +297,13 @@ function draw() {
   g.restore();
   const light = g.createRadialGradient(me.x - cx, me.y - cy, 120, me.x - cx, me.y - cy, map.dark ? 480 : 850);
   light.addColorStop(0, '#0000'); light.addColorStop(1, map.dark ? '#000e' : '#0008');
-  g.fillStyle = light; g.fillRect(0, 0, 1200, 700);
-  g.fillStyle = '#000b'; g.fillRect(984, 12, 204, 140);
-  const mini = (x, y, w, h, c) => { g.fillStyle = c; g.fillRect(986 + x / 12, 14 + y / 12, w / 12, h / 12); };
+  g.fillStyle = light; g.fillRect(0, 0, VW, VH);
+  g.fillStyle = '#000b'; g.fillRect(VW - 216, VH - (ratio < 1 ? 380 : 152), 204, 140);
+  const mini = (x, y, w, h, c) => { g.fillStyle = c; g.fillRect(VW - 214 + x / 12, VH - (ratio < 1 ? 378 : 150) + y / 12, w / 12, h / 12); };
   for (const [, x, y, w, h] of map.rooms) mini(x, y, w, h, map.floor);
   map.items.forEach(([, x, y], i) => mini(x - 25, y - 25, 50, 50, used.includes(i) ? '#4ade80' : '#ffd166'));
   for (const p of players) mini(p.x - 30, p.y - 30, 60, 60, p.id === socket.id ? '#E63946' : '#526BFF');
-  g.textAlign = 'left'; g.font = '800 22px Sora'; g.fillStyle = '#fff'; g.fillText(map.name, 20, 34);
+  g.textAlign = 'left'; g.font = '800 22px Sora'; g.fillStyle = '#fff'; g.fillText(map.name, 20, VH - 20);
 }
 const mute = () => { if (track) track.enabled = $('open').checked || talking; };
 $('mic').onclick = async () => {
@@ -294,24 +316,33 @@ $('mic').onclick = async () => {
   $('mic').textContent = track ? 'Désactiver le micro' : 'Activer le micro';
 };
 $('open').onchange = mute;
+const BY_KEY = { z: 'up', w: 'up', q: 'left', a: 'left', s: 'down', d: 'right', arrowup: 'up', arrowdown: 'down', arrowleft: 'left', arrowright: 'right' };
+const BY_CODE = { KeyW: 'up', KeyA: 'left', KeyS: 'down', KeyD: 'right' };
 function move() {
-  const h = (a, b) => keys.has(a) || keys.has(b);
-  const v = { dx: h('KeyD','ArrowRight') - h('KeyA','ArrowLeft'), dy: h('KeyS','ArrowDown') - h('KeyW','ArrowUp') };
+  const dirs = new Set(keys.values()), h = d => dirs.has(d) ? 1 : 0;
+  const v = { dx: h('right') - h('left'), dy: h('down') - h('up') };
   const s = JSON.stringify(v); if (s !== sent && socket) { sent = s; socket.emit('input', v); }
 }
+const release = () => { keys.clear(); talking = false; mute(); move(); };
 onkeydown = e => {
-  if (/INPUT|SELECT/.test(e.target.tagName) && e.target.type !== 'checkbox') return;
-  if (!$('game').hidden && e.code.startsWith('Arrow')) e.preventDefault();
-  keys.add(e.code); if (e.code === 'KeyV') { talking = true; mute(); } if (e.code === 'KeyE' && !e.repeat && socket) socket.emit('use'); move();
+  const t = e.target;
+  if (t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || (t.tagName === 'INPUT' && t.type !== 'checkbox')) return;
+  if ($('game').hidden || e.ctrlKey || e.metaKey) return;
+  const dir = BY_KEY[(e.key || '').toLowerCase()] || BY_CODE[e.code];
+  if (dir) { e.preventDefault(); keys.set(e.code || e.key, dir); move(); }
+  if (e.code === 'KeyV') { talking = true; mute(); }
+  if ((e.code === 'KeyE' || e.key === 'e') && !e.repeat && socket) socket.emit('use');
 };
-onkeyup = e => { keys.delete(e.code); if (e.code === 'KeyV') { talking = false; mute(); } move(); };
+onkeyup = e => { keys.delete(e.code || e.key); if (e.code === 'KeyV') { talking = false; mute(); } move(); };
+addEventListener('focusin', e => { if (e.target.matches('input:not([type=checkbox]),select')) release(); });
+$('cv').onpointerdown = () => document.activeElement.blur();
 for (const b of document.querySelectorAll('#pad button')) {
   const send = type => dispatchEvent(new KeyboardEvent(type, { code: b.dataset.k }));
   b.onpointerdown = e => { e.preventDefault(); b.setPointerCapture(e.pointerId); send('keydown'); };
   b.onpointerup = b.onpointercancel = () => send('keyup');
   b.oncontextmenu = e => e.preventDefault();
 }
-onblur = () => { keys.clear(); talking = false; mute(); move(); };
+onblur = release;
 })().catch(e => {
   console.error(e);
   document.getElementById('msg').textContent = 'Le site n’a pas pu démarrer : ' + e.message;
