@@ -36,7 +36,7 @@ export function reward(d, r, now = Date.now()) {
     if (b[key] >= goal && !d.claimed.includes(id)) { d.claimed.push(id); xp += mxp; coins += mc; done.push(title); }
   }
   d.xp += xp; d.coins += coins;
-  d.history = [{ date: now, mode: r.mode, won: r.won, xp }, ...d.history].slice(0, 15);
+  d.history = [{ date: now, mode: r.mode, won: r.won, rank: r.rank, xp }, ...d.history].slice(0, 15);
   return { data: d, xp, coins, done };
 }
 export const view = d => ({ ...d, level: level(d.xp), shop: SHOP, missions: MISSIONS.map(([id, type, title, key, goal, xp, coins]) => {

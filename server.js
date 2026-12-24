@@ -1,6 +1,7 @@
 import express from 'express';
 import http from 'http';
 import './maps.js';
+import './games.js';
 import { createStore, reward, view, shop } from './progress.js';
 import fs from 'fs';
 import path from 'path';
@@ -22,21 +23,19 @@ const SCENARIOS = {
 const RANGE = 260, SPEED = 220;
 const rooms = new Map();
 const store = createStore(url, process.env.SUPABASE_SECRET_KEY?.trim());
-const DURATION = 300000;
-const sync = r => io.to(r.code).emit('match', { mode: r.scenario, playing: r.playing, left: r.playing ? r.end - Date.now() : 0, used: [...r.used],
+const sync = r => io.to(r.code).emit('match', { mode: r.scenario, playing: r.playing, game: r.playing ? GAMES.view(r.game, Date.now()) : null,
   players: [...r.players].map(([id, p]) => ({ id, pseudo: p.pseudo, ready: p.ready, host: id === r.players.keys().next().value })) });
-async function finish(r, won) {
-  r.playing = false;
-  const left = (r.end - Date.now()) / 1000, multi = r.players.size > 1;
-  const list = [...r.players];
-  for (const [, p] of list) p.ready = false;
+async function finish(r) {
+  const g = r.game; r.playing = false;
+  const ranking = GAMES.ranking(g), left = 300 - (Date.now() - g.started) / 1000;
+  for (const p of g.players) { p.ready = false; p.alive = true; }
   sync(r);
-  await Promise.all(list.map(async ([id, p]) => {
-    try {
-      const { out, saved } = await store.update(p.uid, d => reward(d, { won, left, multi, mode: r.scenario, items: p.items, rooms: p.seen.size }));
-      io.to(id).emit('result', { won, saved, xp: out.xp, coins: out.coins, done: out.done });
-    } catch (e) { console.error('Sauvegarde', e.message); io.to(id).emit('result', { won, saved: false, error: 'La sauvegarde a échoué.' }); }
+  const saves = await Promise.all(g.players.map(async p => {
+    try { return await store.update(p.uid, d => reward(d, { won: p === g.winner, rank: ranking.find(x => x.id === p.id).rank, left, multi: true, mode: g.mode, items: p.score, rooms: p.seen.size })); }
+    catch (e) { console.error('Sauvegarde', e.message); return null; }
   }));
+  const winner = { pseudo: g.winner.pseudo, level: saves[g.players.indexOf(g.winner)] ? view(saves[g.players.indexOf(g.winner)].data).level : null };
+  g.players.forEach((p, i) => { const x = saves[i]; io.to(p.id).emit('result', { won: p === g.winner, winner, ranking, seconds: Math.round(300 - left), saved: !!x?.saved, xp: x?.out.xp, coins: x?.out.coins, done: x?.out.done }); });
 }
 const app = express(), server = http.createServer(app), io = new Server(server, { maxHttpBufferSize: 1e5 });
 // La page est cherchée dans public/ puis à la racine, même renommée par le navigateur (« index (1).html »).
@@ -50,7 +49,7 @@ app.get('/', (_, res) => {
   res.set('Cache-Control', 'no-store').sendFile(files.sort((x, y) => version(y) - version(x))[0]);
 });
 app.use(express.static(path.join(root, 'public')));
-for (const f of ['menu.js']) app.get('/' + f, (_, res) => res.sendFile(path.join(root, f)));
+for (const f of ['menu.js', 'games.js']) app.get('/' + f, (_, res) => res.sendFile(path.join(root, f)));
 app.get('/maps.js', (_, res) => res.sendFile(path.join(root, 'maps.js')));
 app.get('/health', (_, res) => res.json({ ok: true, rooms: rooms.size }));
 app.get('/config', (_, res) => res.json({ url, key }));
@@ -75,6 +74,7 @@ const publish = () => io.emit('lobby', lobby());
 function leave(s) {
   const r = rooms.get(s.data.room);
   if (!r) return;
+  if (r.playing) GAMES.leave(r.game, s.id);
   r.players.delete(s.id); s.leave(r.code); s.data.room = null;
   io.to(r.code).emit('chat', { from: 'Système', text: `${s.data.pseudo} est parti` });
   if (!r.players.size) rooms.delete(r.code);
@@ -83,6 +83,7 @@ function leave(s) {
 }
 function join(s, r, reply) {
   if (!r) return reply({ error: 'Partie introuvable' });
+  if (r.playing) return reply({ error: 'La partie a déjà commencé' });
   if ([...r.players.values()].some(p => p.uid === s.data.uid)) return reply({ error: 'Vous êtes déjà dans cette partie' });
   if (r.players.size >= SCENARIOS[r.scenario][1]) return reply({ error: 'Partie complète' });
   leave(s);
@@ -126,27 +127,14 @@ io.on('connection', s => {
   on('start', (_, reply) => {
     const r = rooms.get(s.data.room);
     if (!r || r.playing || r.players.keys().next().value !== s.id) return reply({ error: 'Seul le créateur peut lancer la manche.' });
+    if (r.players.size < 2) return reply({ error: 'Il faut au moins 2 joueurs.' });
     if ([...r.players.values()].some(p => !p.ready)) return reply({ error: 'Tous les joueurs doivent être prêts.' });
-    r.playing = true; r.end = Date.now() + DURATION; r.used.clear();
     const free = spawns(MAPS[r.scenario]);
-    [...r.players.values()].forEach((p, i) => { [p.x, p.y] = free[i]; p.items = 0; p.seen.clear(); });
-    io.to(r.code).emit('used', []); sync(r); reply({});
+    [...r.players.values()].forEach((p, i) => { [p.x, p.y] = free[i]; p.seen.clear(); });
+    r.game = GAMES.create(r.scenario, MAPS[r.scenario], [...r.players], Date.now()); r.playing = true;
+    sync(r); reply({});
   });
-  on('use', () => {
-    const r = rooms.get(s.data.room), p = r?.players.get(s.id);
-    if (!p || !r.playing) return;
-    const items = MAPS[r.scenario].items, i = items.findIndex(([, x, y], n) => !r.used.has(n) && Math.hypot(p.x - x, p.y - y) < 80);
-    if (i < 0) return;
-    r.used.add(i); p.items++;
-    io.to(r.code).emit('used', [...r.used]);
-    io.to(r.code).emit('chat', { from: 'Système', text: `${s.data.pseudo} a activé : ${items[i][0]} (${r.used.size}/${items.length})` });
-    sync(r);
-    if (r.used.size === items.length) finish(r, true);
-  });
-  on('input', d => {
-    const p = rooms.get(s.data.room)?.players.get(s.id);
-    if (p) { p.dx = Math.sign(+d.dx || 0); p.dy = Math.sign(+d.dy || 0); }
-  });
+  on('use', () => { const r = rooms.get(s.data.room); if (r?.playing) GAMES.act(r.game, s.id, Date.now()); });
   on('chat', d => {
     const text = String(d.text || '').trim().slice(0, 300);
     if (!text || !s.data.room || Date.now() - s.data.last < 700) return;
@@ -163,14 +151,15 @@ io.on('connection', s => {
 setInterval(() => {
   for (const r of rooms.values()) {
     const map = MAPS[r.scenario];
-    if (r.playing && Date.now() >= r.end) finish(r, false);
+    if (r.playing) { GAMES.step(r.game, Date.now()); if (r.game.winner) finish(r); else sync(r); }
     for (const p of r.players.values()) {
       if (r.playing) map.rooms.forEach(([, x, y, w, h], i) => { if (p.x > x && p.x < x + w && p.y > y && p.y < y + h) p.seen.add(i); });
       const n = Math.hypot(p.dx, p.dy) || 1, x = p.x + p.dx / n * SPEED / 20, y = p.y + p.dy / n * SPEED / 20;
+      if (p.alive === false) continue;
       if (!blocked(map, x, p.y)) p.x = x;
       if (!blocked(map, p.x, y)) p.y = y;
     }
-    io.to(r.code).emit('state', [...r.players].map(([id, p]) => ({ id, pseudo: p.pseudo, x: p.x, y: p.y, look: p.look })));
+    io.to(r.code).emit('state', [...r.players].map(([id, p]) => ({ id, pseudo: p.pseudo, x: p.x, y: p.y, look: p.look, alive: p.alive !== false })));
   }
 }, 50);
 server.listen(PORT, () => console.log('LASTWORLD sur le port ' + PORT));

@@ -28,13 +28,13 @@ const items = (kind, mine) => grid(Object.entries(me.shop).filter(([id, s]) => (
 }));
 const PAGES = {
   Accueil: () => [el('div', 'LASTWORLD', 'logo'), btn('▶ JOUER', () => go('Jouer'), 'big'), ...(me ? [card(el('h2', `Niveau ${me.level}`), meter(me.xp - (me.level - 1) ** 2 * 100, (me.level ** 2 - (me.level - 1) ** 2) * 100), el('p', `${me.xp} XP · ${me.coins} pièces`))] : [])],
-  Jouer: () => [el('h1', 'Choisissez un mode'), grid(Object.entries(MODES).map(([k, [n, diff]]) => card(thumb(k), el('h2', MAPS[k].name), el('p', `${MAPS[k].rooms.map(r => r[0]).join(', ')}.`), el('p', `1 à ${n} joueurs · ${diff}`),
-    el('p', `Règle : activez les ${MAPS[k].items.length} objectifs en moins de 5 minutes.`), btn('Lancer une partie', () => { $('scen').value = k; $('create').click(); }))))],
+  Jouer: () => [el('h1', 'Choisissez un mode'), grid(Object.entries(MODES).map(([k, [n, diff]]) => card(thumb(k), el('h2', MAPS[k].name), el('p', `${MAPS[k].rooms.map(r => r[0]).join(', ')}.`), el('p', `2 à ${n} joueurs · ${diff}`),
+    el('p', GAMES.RULES[k]), el('p', 'Un seul vainqueur.'), btn('Lancer une partie', () => { $('scen').value = k; $('create').click(); }))))],
   Missions: () => [grid((me?.missions || []).map(m => card(el('p', `${m.type} · ${m.status}`), el('h2', m.title), meter(m.n, m.goal), el('p', `${m.n}/${m.goal} · +${m.xp} XP, +${m.coins} pièces`))))],
   Boutique: () => me ? [el('h2', `${me.coins} pièces`), items()] : [],
   Inventaire: () => me ? [items(null, true)] : [],
   Profil: () => me ? [card(el('h2', `${$('me').textContent} · niveau ${me.level}`), el('p', `Parties : ${me.stats.games || 0} · Victoires : ${me.stats.wins || 0} · Objectifs : ${me.stats.items || 0}`), el('h2', 'Succès'), el('p', me.missions.filter(m => m.type === 'Principale' && m.status === 'Terminée').map(m => '🏆 ' + m.title).join(' · ') || 'Aucun pour l’instant'),
-    el('h2', 'Historique'), ...me.history.map(h => el('p', `${new Date(h.date).toLocaleDateString('fr')} · ${MAPS[h.mode].name} · ${h.won ? 'Victoire' : 'Défaite'} · +${h.xp} XP`)))] : [],
+    el('h2', 'Historique'), ...me.history.map(h => el('p', `${new Date(h.date).toLocaleDateString('fr')} · ${MAPS[h.mode].name} · ${h.won ? 'Victoire' : h.rank ? h.rank + 'e' : 'Défaite'} · +${h.xp} XP`)))] : [],
   'Paramètres': () => { const c = el('input'); c.type = 'checkbox'; c.checked = document.body.classList.contains('calm'); c.onchange = () => document.body.classList.toggle('calm', c.checked); const l = el('label'); l.append(c, ' Réduire les animations'); return [card(l)]; }
 };
 function render() {
@@ -52,12 +52,16 @@ addEventListener('keydown', e => {
 });
 function drawHud() {
   if (!match) return;
-  const t = Math.max(0, Math.ceil((match.end - Date.now()) / 1000)), list = MAPS[match.mode].items;
-  const kids = match.playing
-    ? [el('h2', `⏱ ${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')} · ${match.used.length}/${list.length} objectifs`), el('p', list.map(([n], i) => (match.used.includes(i) ? '✅ ' : '⬜ ') + n).join('  '))]
-    : [el('h2', 'Salon d’attente'), el('p', match.players.map(p => `${p.pseudo}${p.host ? ' 👑' : ''} : ${p.ready ? 'Prêt' : 'Pas prêt'}`).join(' · ')), btn('Prêt / Pas prêt', () => socket.emit('ready')),
-       ...(match.players.find(p => p.id === socket.id)?.host ? [btn('Lancer la manche', () => socket.emit('start', {}, r => r.error && alert(r.error)))] : [])];
-  // On ne reconstruit que si le contenu change, pour que les boutons restent cliquables.
+  const g = match.game, names = MAPS[match.mode].items;
+  let kids;
+  if (match.playing) {
+    const my = g.players.find(p => p.id === socket.id) || {};
+    kids = [el('h2', `${g.players.filter(p => p.alive).length} en jeu · ${my.alive ? '❤ ' + my.hp : 'Éliminé, vous observez'} · score ${my.score ?? 0}${g.next ? ' · échéance ' + g.next + ' s' : ''}`),
+      el('p', GAMES.RULES[match.mode]),
+      el('p', [g.targets.length && 'Cibles : ' + g.targets.map(i => names[i][0]).join(', '), g.cursed === socket.id && '👻 VOUS ÊTES MAUDIT', g.storm && '🌩 TEMPÊTE', my.ammo != null && 'Munitions : ' + my.ammo, my.food != null && 'Vivres : ' + my.food, g.elapsed > 240000 && '⚠ MORT SUBITE'].filter(Boolean).join(' · ')),
+      el('p', g.log.join(' | '))];
+  } else kids = [el('h2', 'Salon d’attente (2 joueurs minimum)'), el('p', GAMES.RULES[match.mode]), el('p', match.players.map(p => `${p.pseudo}${p.host ? ' 👑' : ''} : ${p.ready ? 'Prêt' : 'Pas prêt'}`).join(' · ')), btn('Prêt / Pas prêt', () => socket.emit('ready')),
+    ...(match.players.find(p => p.id === socket.id)?.host ? [btn('Lancer la partie', () => socket.emit('start', {}, r => r.error && alert(r.error)))] : [])];
   const key = kids.map(k => k.textContent).join('|');
   if (hud.dataset.key !== key) { hud.dataset.key = key; hud.replaceChildren(...kids); }
 }
@@ -65,7 +69,8 @@ setInterval(drawHud, 250);
 window.onSocket = s => {
   socket = s;
   s.on('connect', () => go('Accueil'));
-  s.on('match', m => { match = { ...m, end: Date.now() + m.left }; if (m.playing) close(); drawHud(); });
-  s.on('result', r => { show(el('div', r.won ? 'VICTOIRE' : 'DÉFAITE', 'logo'), el('p', r.error || `+${r.xp} XP · +${r.coins} pièces`), el('p', (r.done || []).map(d => '✔ ' + d).join(' · ')), el('p', r.saved ? 'Progression enregistrée.' : 'Progression non enregistrée.'), btn('Continuer', close, 'big')); meta(); });
+  s.on('match', m => { if (m.playing && !match?.playing) close(); match = m; window.matchState = m.game; drawHud(); });
+  s.on('result', r => { show(el('div', r.won ? 'VICTOIRE' : 'DÉFAITE', 'logo'), el('h2', `Vainqueur : ${r.winner.pseudo}${r.winner.level ? ' · niveau ' + r.winner.level : ''}`),
+    ...r.ranking.map(x => el('p', `${x.rank}. ${x.pseudo} · score ${x.score}`)), el('p', `Durée : ${r.seconds} s · +${r.xp ?? 0} XP · +${r.coins ?? 0} pièces`), el('p', (r.done || []).map(d => '✔ ' + d).join(' · ')), el('p', r.saved ? 'Résultat enregistré.' : 'Résultat non enregistré.'), btn('Continuer', close, 'big')); meta(); });
 };
 })();
