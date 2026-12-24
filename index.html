@@ -26,8 +26,11 @@ button.alt{background:var(--line)}:focus-visible{outline:2px solid var(--text);o
 canvas{width:100%;border-radius:18px;border:1px solid var(--line);background:linear-gradient(#ffffff08 1px,transparent 1px) 0 0/40px 40px,linear-gradient(90deg,#ffffff08 1px,transparent 1px) 0 0/40px 40px,var(--panel)}
 .row{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0;align-items:center}
 #log{height:190px;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px}
+#pad{display:none;justify-content:space-between;align-items:center;user-select:none;touch-action:none;margin:12px 0}
+#pad button{width:58px;height:58px;padding:0;font-size:22px;touch-action:none;-webkit-touch-callout:none}#pad div{display:grid;grid-template-columns:repeat(3,58px);gap:6px}
+@media (pointer:coarse){#pad{display:flex}}
 </style></head><body>
-<header><b style="font-family:Sora">LASTWORLD <small>v0.1.8</small></b><span class="row"><span id="me"></span><button id="out" class="alt" hidden>Se déconnecter</button></span></header>
+<header><b style="font-family:Sora">LASTWORLD <small>v0.1.9</small></b><span class="row"><span id="me"></span><button id="out" class="alt" hidden>Se déconnecter</button></span></header>
 <main>
 <p id="msg" role="status"></p>
 <section id="auth" class="card">
@@ -67,6 +70,7 @@ canvas{width:100%;border-radius:18px;border:1px solid var(--line);background:lin
 <section id="game" hidden>
   <h2 id="title"></h2>
   <canvas id="cv" width="1200" height="700"></canvas>
+  <div id="pad"><div><span></span><button data-k="KeyW" aria-label="Haut">▲</button><span></span><button data-k="KeyA" aria-label="Gauche">◀</button><button data-k="KeyS" aria-label="Bas">▼</button><button data-k="KeyD" aria-label="Droite">▶</button></div><button data-k="KeyE" aria-label="Agir">E</button></div>
   <div class="row"><button id="mic">Activer le micro</button><label><input id="open" type="checkbox"> Micro ouvert (sinon, maintenez V)</label><button id="quit" class="alt">Quitter la partie</button></div>
   <p>Déplacez-vous avec ZQSD ou WASD. Appuyez sur E pour agir. Vous entendez les joueurs situés dans votre cercle.</p>
   <div id="log" aria-live="polite"></div>
@@ -301,6 +305,12 @@ onkeydown = e => {
   keys.add(e.code); if (e.code === 'KeyV') { talking = true; mute(); } if (e.code === 'KeyE' && !e.repeat && socket) socket.emit('use'); move();
 };
 onkeyup = e => { keys.delete(e.code); if (e.code === 'KeyV') { talking = false; mute(); } move(); };
+for (const b of document.querySelectorAll('#pad button')) {
+  const send = type => dispatchEvent(new KeyboardEvent(type, { code: b.dataset.k }));
+  b.onpointerdown = e => { e.preventDefault(); b.setPointerCapture(e.pointerId); send('keydown'); };
+  b.onpointerup = b.onpointercancel = () => send('keyup');
+  b.oncontextmenu = e => e.preventDefault();
+}
 onblur = () => { keys.clear(); talking = false; mute(); move(); };
 })().catch(e => {
   console.error(e);
